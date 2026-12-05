@@ -23,6 +23,26 @@ MANIFEST_PATH = ARTIFACT_DIR / "manifest.json"
 EXPECTED_MODEL = "Qwen/Qwen3-Embedding-4B"
 EXPECTED_DIM = 2560
 EXPECTED_BACKEND = "qwen_local"
+DEFAULT_PROJECT_LABEL = "Default prior (no project)"
+KNOWN_PROJECTS = (
+    "APSTUD",
+    "BAM",
+    "CLOV",
+    "DM",
+    "DURACLOUD",
+    "GHS",
+    "JSW",
+    "MDL",
+    "MESOS",
+    "MULE",
+    "STUDIO",
+    "TDQ",
+    "TESB",
+    "TIMOB",
+    "TISTUD",
+    "USERGRID",
+    "XD",
+)
 
 
 def _sha256(path: Path) -> str:
@@ -154,15 +174,37 @@ def _worker_bundle():
     return _WORKER_BUNDLE
 
 
-def _to_raw(bundle, value: float, project: str | None) -> float:
+def _default_prior_stats(label_stats: dict[str, dict[str, float]]) -> tuple[float, float]:
+    means = [float(item["mean"]) for item in label_stats.values()]
+    stds = [float(item["std"]) for item in label_stats.values()]
+    return float(np.median(means)), float(np.median(stds))
+
+
+def _resolve_scale(bundle, project: str | None) -> tuple[str | None, float, float, str]:
+    raw_project = (project or "").strip()
+    label_stats = bundle.get("label_stats") or {}
+    if bundle["target_mode"] == "raw":
+        return (raw_project or None), 0.0, 1.0, "raw"
+
+    if not raw_project or raw_project == DEFAULT_PROJECT_LABEL:
+        mean, std = _default_prior_stats(label_stats)
+        return None, mean, std, "default_prior"
+
+    lookup = {key.upper(): key for key in label_stats}
+    matched = lookup.get(raw_project.upper())
+    if matched is None:
+        known = ", ".join(sorted(label_stats))
+        raise gr.Error(
+            f"Unknown project ID '{raw_project}'. Leave blank for the default prior or choose from: {known}"
+        )
+    stats = label_stats[matched]
+    return matched, float(stats["mean"]), float(stats["std"]), f"project:{matched}"
+
+
+def _to_raw(bundle, value: float, mean: float, std: float) -> float:
     if bundle["target_mode"] == "raw":
         return float(value)
-    project = (project or "").strip()
-    stats = bundle["label_stats"].get(project)
-    if stats is None:
-        known = ", ".join(sorted(bundle["label_stats"])[:12])
-        raise gr.Error(f"Provide a known project ID. Examples: {known}")
-    return float(value) * float(stats["std"]) + float(stats["mean"])
+    return float(value) * std + mean
 
 
 @spaces.GPU(duration=30)
@@ -195,15 +237,20 @@ def predict_story_points(title: str, description: str, project: str):
     alpha = float(bundle["alpha"])
     ensemble_model_value = alpha * rf_model_value + (1.0 - alpha) * boost_model_value
 
-    rf_value = _to_raw(bundle, rf_model_value, project)
-    boost_value = _to_raw(bundle, boost_model_value, project)
-    ensemble_value = _to_raw(bundle, ensemble_model_value, project)
+    resolved_project, mean, std, scale_source = _resolve_scale(bundle, project)
+    rf_value = _to_raw(bundle, rf_model_value, mean, std)
+    boost_value = _to_raw(bundle, boost_model_value, mean, std)
+    ensemble_value = _to_raw(bundle, ensemble_model_value, mean, std)
     details = {
         "ensemble_story_points": round(ensemble_value, 3),
         "random_forest": round(rf_value, 3),
         bundle["boosting_backend"]: round(boost_value, 3),
         "rf_weight": alpha,
         "boost_weight": 1.0 - alpha,
+        "z_score": round(ensemble_model_value, 4) if bundle["target_mode"] != "raw" else None,
+        "project": resolved_project,
+        "scale_source": scale_source,
+        "pca_components": int(METADATA.get("pca_components", bundle["pca"].n_components_)),
         "embedding_model": EMBEDDING_CONFIG["model"],
         "embedding_dimensions": int(EMBEDDING_CONFIG["dim"]),
         "target_mode": bundle["target_mode"],
@@ -235,9 +282,14 @@ with gr.Blocks(title="GemSP Story Point Estimator") as demo:
                 lines=7,
                 placeholder="As a user, I want ... so that ...",
             )
-            project_input = gr.Textbox(
-                label="Project ID (only required for per-project normalized bundles)",
-                placeholder="MESOS",
+            project_input = gr.Dropdown(
+                choices=[
+                    (DEFAULT_PROJECT_LABEL, ""),
+                    *[(project_id, project_id) for project_id in KNOWN_PROJECTS],
+                ],
+                value="",
+                allow_custom_value=True,
+                label="Project calibration scale",
             )
             predict_button = gr.Button("Estimate Story Points", variant="primary")
         with gr.Column(scale=1):
@@ -255,7 +307,7 @@ with gr.Blocks(title="GemSP Story Point Estimator") as demo:
             [
                 "Add two-factor authentication",
                 "As a user, I want to secure my account with an authenticator app so that unauthorized users cannot access my projects.",
-                "",
+                "MESOS",
             ],
             [
                 "Export sprint report as CSV",
