@@ -15,5 +15,25 @@ fi
 
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8000}"
+MODE="${MODE:-dev}"
 
-exec "$UVICORN" app.main:app --host "$HOST" --port "$PORT" "$@"
+USE_RELOAD=false
+if [ "$MODE" = "dev" ]; then
+  USE_RELOAD=true
+fi
+
+ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --no-reload) USE_RELOAD=false ;;
+    --reload) USE_RELOAD=true ;;
+    --workers|--workers=*) USE_RELOAD=false; ARGS+=("$arg") ;;
+    *) ARGS+=("$arg") ;;
+  esac
+done
+
+if [ "$USE_RELOAD" = true ]; then
+  exec "$UVICORN" app.main:app --host "$HOST" --port "$PORT" --reload --reload-dir app "${ARGS[@]}"
+fi
+
+exec "$UVICORN" app.main:app --host "$HOST" --port "$PORT" "${ARGS[@]}"
