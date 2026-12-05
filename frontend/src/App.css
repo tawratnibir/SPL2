@@ -53,7 +53,8 @@
 }
 
 .field input,
-.field textarea {
+.field textarea,
+.field select {
   font: inherit;
   font-size: 0.95rem;
   color: var(--ink);
@@ -66,7 +67,8 @@
 }
 
 .field input:focus,
-.field textarea:focus {
+.field textarea:focus,
+.field select:focus {
   outline: none;
   border-color: var(--border-strong);
 }

@@ -1,5 +1,9 @@
-import { useState, type FormEvent } from "react";
-import { estimateStoryPoints } from "./api/estimate";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  estimateStoryPoints,
+  FALLBACK_PROJECTS,
+  fetchKnownProjects,
+} from "./api/estimate";
 import type { EstimateResult } from "./types";
 import "./App.css";
 
@@ -7,9 +11,22 @@ export function App() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [project, setProject] = useState("");
+  const [knownProjects, setKnownProjects] = useState<string[]>([
+    ...FALLBACK_PROJECTS,
+  ]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<EstimateResult | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchKnownProjects().then((projects) => {
+      if (active && projects.length > 0) setKnownProjects(projects);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,13 +48,23 @@ export function App() {
   }
 
   const details = result?.data.details;
+  const zScoreText =
+    details?.z_score !== null && details?.z_score !== undefined
+      ? ` (z = ${details.z_score >= 0 ? "+" : ""}${details.z_score.toFixed(2)})`
+      : "";
+  const scaleText = details?.scale_source
+    ? `${details.scale_source}${zScoreText}`
+    : details?.target_mode ?? "—";
+  const pcaText = details?.pca_components
+    ? ` · PCA ${details.pca_components}`
+    : "";
 
   return (
     <main className="page">
       <header className="header">
         <span className="eyebrow">TaskCraft · GemSP</span>
         <h1>Story Point Estimator</h1>
-        <p>Estimate JIRA story points via Qwen3-Embedding-4B + RF/XGBoost.</p>
+        <p>Estimate JIRA story points via Qwen3-Embedding-4B + GemSP.</p>
       </header>
 
       <form className="card form" onSubmit={handleSubmit}>
@@ -65,14 +92,18 @@ export function App() {
         </label>
 
         <label className="field">
-          <span>Project ID (optional)</span>
-          <input
-            type="text"
-            maxLength={100}
+          <span>Project calibration scale</span>
+          <select
             value={project}
             onChange={(e) => setProject(e.target.value)}
-            placeholder="Leave blank for raw estimation"
-          />
+          >
+            <option value="">Default prior (no project)</option>
+            {knownProjects.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
         </label>
 
         <button
@@ -122,12 +153,13 @@ export function App() {
             <div className="basis-item">
               <span>Embedding</span>
               <strong>
-                {details.embedding_model} ({details.embedding_dimensions}d)
+                {details.embedding_model} ({details.embedding_dimensions}d
+                {pcaText})
               </strong>
             </div>
             <div className="basis-item">
-              <span>Target Mode</span>
-              <strong>{details.target_mode}</strong>
+              <span>Calibration ({details.target_mode})</span>
+              <strong>{scaleText}</strong>
             </div>
           </div>
         </section>
