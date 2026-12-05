@@ -1,0 +1,4 @@
+notCommitted
+.env
+backend/taskcraft.sqlite3
+backend/__pycache__
