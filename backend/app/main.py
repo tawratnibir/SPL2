@@ -1,21 +1,23 @@
-import time                                                                                                                                                             
+import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import FRONTEND_ORIGIN, HF_SPACE_ID
-from app.schemas import EstimateRequest, EstimateResponse
-from app.services.gemsp_client import predict_story_points
+from app.schemas import EstimateRequest, EstimateResponse, ProjectsResponse
+from app.services.gemsp_client import KNOWN_PROJECTS, predict_story_points
 
 app = FastAPI(title="TaskCraft API", version="0.1.0")
 
+
 @app.middleware("http")
-async def add_process_time_header(request: Request, call_next):                                                                                                         
-        start = time.perf_counter()                                                                                                                                         
-        response = await call_next(request)                                                                                                                                 
-        elapsed_ms = (time.perf_counter() - start) * 1000                                                                                                                   
-        response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"                                                                                                         
-        return response
+async def add_process_time_header(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,9 +28,16 @@ app.add_middleware(
     expose_headers=["X-Process-Time-Ms"],
 )
 
+
 @app.get("/health")
 def health():
-    return {"status":"ok", "space": HF_SPACE_ID}
+    return {"status": "ok", "space": HF_SPACE_ID}
+
+
+@app.get("/api/projects", response_model=ProjectsResponse)
+def list_projects():
+    return ProjectsResponse(projects=list(KNOWN_PROJECTS))
+
 
 @app.post("/api/estimate", response_model=EstimateResponse)
 async def estimate_story_points(payload: EstimateRequest):
@@ -42,6 +51,6 @@ async def estimate_story_points(payload: EstimateRequest):
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Higging Face interference failed: {exc}",
+            detail=f"Hugging Face inference failed: {exc}",
         ) from exc
     return EstimateResponse(story_points=story_points, details=details)
