@@ -1,0 +1,38 @@
+# Environment files (at any directory depth)
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.sample
+
+# Python & Jupyter
+**/__pycache__/
+*.py[cod]
+**/.venv/
+**/venv/
+**/.ipynb_checkpoints/
+
+# Node / frontend builds
+**/node_modules/
+**/dist/
+**/dist-ssr/
+
+# GemSP downloaded datasets, embedding caches, local test runs, and Kaggle outputs
+data/gemsp/raw/
+data/gemsp/embeddings/
+models/gemsp/
+reports/gemsp/
+kaggle-output/
+
+# Logs and local tooling
+*.log
+**/.idea/
+**/.vscode/*
+!**/.vscode/extensions.json
+.DS_Store
+
+# Drafts and local archives
+*.zip
+GemSP_notebook_for_SPL2.zip
+/DRAFT/
+**/DRAFT/
+DRAFT.*

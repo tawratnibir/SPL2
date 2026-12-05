@@ -1,0 +1,21 @@
+{
+  "source": "Kaggle notebook output: tawratnibir/gemsp-qwen-gpu",
+  "embedding": {
+    "backend": "qwen_local",
+    "model": "Qwen/Qwen3-Embedding-4B",
+    "dim": 2560,
+    "task": "Represent this JIRA software issue for story point estimation.",
+    "max_tokens": 512,
+    "normalized": true,
+    "runtime_device": "cuda"
+  },
+  "records": {
+    "train": 14803,
+    "validation": 3701,
+    "test": 4627
+  },
+  "sha256": {
+    "gemsp_bundle.joblib": "779eb6581f26a0aa49386eebec98d038814c748c7c9ed53fd4e78e312ca41ba5",
+    "metadata.json": "f312c1428ea07233034d37f93461350cb39d25436292d810085a2d2ee26019f0"
+  }
+}
