@@ -1,5 +1,6 @@
 import AuthPage from './pages/AuthPage'
 import ChangeAnalysisPage from './pages/ChangeAnalysisPage'
+import EstimatorPage from './pages/EstimatorPage'
 import HomePage from './pages/HomePage'
 import JoinTeamPage from './pages/JoinTeamPage'
 import NewOrganizationPage from './pages/NewOrganizationPage'
@@ -14,6 +15,7 @@ function App() {
 
   if (path === '/login') return <AuthPage registering={false} />
   if (path === '/register') return <AuthPage registering />
+  if (path === '/estimate') return <EstimatorPage />
 
   let page
   if (path === '/') page = <HomePage />
@@ -28,8 +30,7 @@ function App() {
     parts[3] === 'new'
   ) {
     page = <ChangeAnalysisPage projectId={Number(parts[1])} />
-  }
-  else if (parts[0] === 'teams' && parts.length === 2 && Number.isInteger(Number(parts[1]))) {
+  } else if (parts[0] === 'teams' && parts.length === 2 && Number.isInteger(Number(parts[1]))) {
     page = <TeamPage teamId={Number(parts[1])} />
   } else if (parts[0] === 'projects' && parts.length === 2 && Number.isInteger(Number(parts[1]))) {
     page = <ProjectPage projectId={Number(parts[1])} />

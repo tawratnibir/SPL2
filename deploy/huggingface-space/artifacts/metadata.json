@@ -1,0 +1,54 @@
+{
+  "saved_at_utc": "2026-12-05T21:26:00.023156+00:00",
+  "paper_doi": "10.3390/info17010110",
+  "dataset_source": "https://github.com/awsm-research/gpt2sp/tree/main/sp_dataset/marked_data",
+  "records": {
+    "train": 14803,
+    "validation": 3701,
+    "test": 4627
+  },
+  "split_mode": "random",
+  "max_rows": null,
+  "pca_components": 256,
+  "pca_total_explained_variance_ratio": 0.7950029373168945,
+  "embedding": {
+    "backend": "qwen_local",
+    "model": "Qwen/Qwen3-Embedding-4B",
+    "dim": 2560,
+    "task": "Represent this JIRA software issue for story point estimation.",
+    "max_tokens": 512,
+    "normalized": true,
+    "runtime_device": "cpu"
+  },
+  "target_mode": "per_project_zscore",
+  "boosting_backend": "xgboost",
+  "ensemble_rf_weight": 0.0,
+  "test_metrics": {
+    "Random Forest": {
+      "MAE": 4.133409031083219,
+      "RMSE": 8.718220946059507,
+      "MdAE": 2.1640632336886227,
+      "R2": 0.20240006597557703
+    },
+    "xgboost": {
+      "MAE": 3.855403778620576,
+      "RMSE": 8.178105846141479,
+      "MdAE": 1.899585437671587,
+      "R2": 0.29816532477595636
+    },
+    "Ensemble": {
+      "MAE": 3.855403778620576,
+      "RMSE": 8.178105846141479,
+      "MdAE": 1.899585437671587,
+      "R2": 0.29816532477595636
+    }
+  },
+  "versions": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "torch": "2.15.0+cpu",
+    "sentence_transformers": "6.3.0"
+  }
+}
