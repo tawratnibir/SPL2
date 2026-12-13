@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import Modal from '../components/Modal'
 import { api, type Project, type WorkItem } from '../api'
 
 type ChangeRequest = {
@@ -9,7 +10,12 @@ type ChangeRequest = {
 }
 
 export default function ProjectPage({ projectId }: { projectId: number }) {
+  const [creation, setCreation] = useState<'item' | 'pdf' | null>(null)
+  const [view, setView] = useState<'items' | 'changes'>(window.location.hash.startsWith('#change') ? 'changes' : 'items')
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [project, setProject] = useState<Project | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [items, setItems] = useState<WorkItem[]>([])
   const [requests, setRequests] = useState<ChangeRequest[]>([])
   const [pdfUrl, setPdfUrl] = useState('')
@@ -28,27 +34,42 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
     setProject(nextProject)
     setItems(nextItems)
     setRequests(nextRequests)
+    setLoaded(true)
   }
 
   useEffect(() => { refresh().catch((reason: Error) => setError(reason.message)) }, [projectId])
 
   useEffect(() => {
-    const match = window.location.hash.match(/^#change-request-(\d+)$/)
-    if (!match) return
-    const requestCard = document.getElementById(`change-request-${match[1]}`)
-    const activity = requestCard?.closest('details')
-    if (activity instanceof HTMLDetailsElement) activity.open = true
-    requestCard?.scrollIntoView({ block: 'start' })
+    const syncView = () => {
+      setView(window.location.hash.startsWith('#change') ? 'changes' : 'items')
+      const match = window.location.hash.match(/^#change-request-(\d+)$/)
+      if (!match) return
+      const requestCard = document.getElementById(`change-request-${match[1]}`)
+      const activity = requestCard?.closest('details')
+      if (activity instanceof HTMLDetailsElement) activity.open = true
+      requestCard?.scrollIntoView({ block: 'start' })
+    }
+    syncView()
+    window.addEventListener('app:navigate', syncView)
+    window.addEventListener('popstate', syncView)
+    window.addEventListener('hashchange', syncView)
+    return () => {
+      window.removeEventListener('app:navigate', syncView)
+      window.removeEventListener('popstate', syncView)
+      window.removeEventListener('hashchange', syncView)
+    }
   }, [requests])
 
-  const projectManagers = useMemo(() => project?.members?.filter((member) => member.role === 'project_manager') ?? [], [project])
+
+  const visibleItems = items.filter((item) => `${item.title} ${item.id}`.toLowerCase().includes(query.toLowerCase()) && (statusFilter === 'all' || item.status === statusFilter))
+  const canCreate = Boolean(project?.is_manager || project?.allow_work_item_creation === 'team_members' || project?.is_team_lead)
 
   async function addItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = event.currentTarget; const fields = new FormData(form)
     setError(''); setMessage('')
     try {
       await api(`/api/projects/${projectId}/items`, { method: 'POST', body: JSON.stringify({ title: fields.get('title'), description: fields.get('description') }) })
-      form.reset(); await refresh()
+      form.reset(); setCreation(null); await refresh()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not add work item.') }
   }
 
@@ -123,50 +144,33 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
     if (!parsed.length) { setError('Paste story text with each work item separated by a blank line.'); return }
     try {
       await api(`/api/projects/${projectId}/items/import`, { method: 'POST', body: JSON.stringify(parsed) })
-      setPdfText(''); form.reset(); setMessage(`${parsed.length} work items imported for review.`); await refresh()
+      setPdfText(''); form.reset(); setCreation(null); setMessage(`${parsed.length} work items imported for review.`); await refresh()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not import work items.') }
   }
 
+  if (!loaded) return <div>{error ? <p className="notice error-notice" role="alert">{error}</p> : <div className="page-loading" role="status">Loading work items…</div>}</div>
+
   return <div className="repo-view">
-    <div className="repo-breadcrumb"><a href="/">Projects</a><span>/</span><span>{project?.organization || 'Workspace'}</span></div>
-    <header className="repo-heading">
-      <div className="repo-heading-title"><h1>{project?.name ?? 'Project'}</h1><span className="repo-tag">Project</span></div>
-      <p>{project?.team || 'No teams assigned'} · {projectManagers.length} project manager{projectManagers.length === 1 ? '' : 's'}</p>
-      <div className="repo-heading-actions">
-        <a className="button-link" href={`/projects/${projectId}/changes/new`}>Analyze change</a>
-      </div>
-    </header>
-    <nav className="repo-tabs" aria-label="Project sections">
-      <a className="selected" href={`/projects/${projectId}`}>Work items <span>{items.length}</span></a>
-      <a href={`/projects/${projectId}/changes/new`}>Requirement changes <span>{requests.length}</span></a>
-      {/* BEGIN SPRINT ANALYTICS (REMOVABLE) */}
-      <a href={`/projects/${projectId}/analytics`}>Analytics</a>
-      {/* END SPRINT ANALYTICS (REMOVABLE) */}
-      {project?.is_manager && <a href={`/projects/${projectId}/settings`}>Settings</a>}
-    </nav>
+
     {error && <p role="alert" className="notice error-notice">{error}</p>}
     {message && <p role="status" className="notice">{message}</p>}
 
-    <div className="repo-layout">
-      <aside className="repo-sidebar" aria-label="Project navigation">
-        <p className="repo-sidebar-title">Project details</p>
-        <div className="repo-sidebar-meta"><span>Teams</span><strong>{project?.team || 'None'}</strong></div>
-        <div className="repo-sidebar-meta"><span>Project managers</span><strong>{projectManagers.length}</strong></div>
-      </aside>
+    <div className="project-workspace" hidden={view !== 'items'}>
 
       <section className="repo-main" aria-labelledby="work-items-heading">
         <div className="work-list-toolbar">
           <div><h2 id="work-items-heading">Work items <span>{items.length}</span></h2><p>Requirements tracked in this project.</p></div>
-          <div className="repo-create-actions">
-            <details className="repo-action-disclosure"><summary>New work item</summary>
+          {canCreate && <div className="repo-create-actions">
+            <button className="secondary" onClick={() => setCreation('pdf')}>Import PDF</button><button onClick={() => setCreation('item')}>New work item</button>
+            {creation === 'item' && <Modal title="New work item" onClose={() => setCreation(null)}>{error && <p role="alert" className="notice error-notice">{error}</p>}
               <form className="workspace-form" onSubmit={addItem}>
                 <label>Title<input name="title" required maxLength={160} /></label>
                 <label>Description<textarea name="description" rows={4} required maxLength={5000} /></label>
                 <button type="submit">Add work item</button>
               </form>
-            </details>
-            <details className="repo-action-disclosure"><summary>Import PDF</summary>
-              <div className="pdf-import-content">
+            </Modal>}
+            {creation === 'pdf' && <Modal title="Import work items from PDF" onClose={() => setCreation(null)}>{error && <p role="alert" className="notice error-notice">{error}</p>}{message && <p role="status" className="notice">{message}</p>}
+              <div className="pdf-import-dialog">
                 <p>Choose a PDF, review the extracted text, and separate stories with a blank line.</p>
                 <label className="file-picker">Choose PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => choosePdf(event.currentTarget.files?.[0])} /></label>
                 {pdfName && <p>{pdfName}</p>}
@@ -176,20 +180,23 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
                   <button type="submit">Create work items</button>
                 </form>
               </div>
-            </details>
-          </div>
+            </Modal>}
+          </div>}
         </div>
-
+        <div className="work-list-filters"><label className="work-search"><span className="sr-only">Search work items</span><input type="search" placeholder="Search work items by title or number…" value={query} onChange={(event) => setQuery(event.target.value)} /></label><label><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="backlog">Backlog</option><option value="in_progress">In progress</option><option value="done">Done</option></select></label></div>
         {items.length === 0 ? <div className="empty-state"><h3>No work items yet</h3><p>Add a work item or import stories from a PDF.</p></div> :
-          <div className="issue-list">{items.map((item) => {
+          <div className="issue-list"><div className="issue-list-columns" aria-hidden="true"><span>Work item</span><span>Status</span><span>Suggested</span><span>Team decided</span><span /></div>{visibleItems.length === 0 && <p className="list-empty">No work items match these filters.</p>}{visibleItems.map((item) => {
             const relatedChanges = requests.flatMap((change) => change.status === 'declined' ? [] :
               change.affected_items.filter((affected) => affected.work_item_id === item.id && !affected.resolved_at).map((affected) => ({ change, affected })))
             return <article className="issue-row" key={item.id}>
               <div className="issue-row-copy">
                 <a className="issue-title" href={`/projects/${projectId}/items/${item.id}`}>{item.title}</a>
-                <div className="issue-point-meta"><span>#{item.id}</span><span>Suggested <strong>{item.suggested_points == null ? 'Not estimated' : item.suggested_points.toFixed(1)}</strong></span><span>Team decided <strong>{item.accepted_points == null ? 'Not decided' : item.accepted_points.toFixed(1)}</strong></span></div>
+                <span className="issue-number">#{item.id}</span>
                 {relatedChanges.length > 0 && <span className="impact-inline">Potentially affected by {relatedChanges.length} requirement change{relatedChanges.length === 1 ? '' : 's'}</span>}
               </div>
+              <span className={`item-status status-${item.status}`}>{item.status.replaceAll('_', ' ')}</span>
+              <span className="issue-estimate" aria-label={`Suggested points: ${item.suggested_points ?? 'Not estimated'}`}><small>Suggested</small>{item.suggested_points == null ? '—' : item.suggested_points.toFixed(1)}</span>
+              <span className="issue-estimate decided" aria-label={`Team decided points: ${item.accepted_points ?? 'Not decided'}`}><small>Team decided</small>{item.accepted_points == null ? '—' : item.accepted_points.toFixed(1)}</span>
               <div className="issue-row-actions">
                 {relatedChanges.length > 0 && <a className="impact-marker" aria-label={`Work item ${item.id} may be affected by a requirement change`} title="May be affected by a requirement change" href={`/projects/${projectId}/items/${item.id}`}>!</a>}
                 <button className="text-button" disabled={busy} onClick={() => estimate(item)}>Estimate</button>
@@ -199,18 +206,21 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
       </section>
     </div>
 
-    {requests.length > 0 && <details className="repo-change-requests">
+    <div hidden={view !== 'changes'} className="project-changes-view"><div className="work-list-toolbar"><div><h2>Requirement changes</h2><p>Review proposed changes and their impact.</p></div><a className="button-link" href={`/projects/${projectId}/changes/new`}>Propose a change</a></div>{requests.length === 0 && <div className="empty-state"><h3>No requirement changes</h3><p>Proposed changes will appear here for review.</p></div>}
+    {requests.length > 0 && <details className="repo-change-requests" open>
       <summary>Requirement change activity <span>{requests.length}</span></summary>
       <div className="request-list">{requests.map((change) => <article className="request-card" id={`change-request-${change.id}`} key={change.id}>
         <div className="item-title-row"><h3><a href={`/projects/${projectId}/items/${change.work_item_id}`}>{change.work_item_title}</a></h3><span className="status-label">{change.status.replaceAll('_', ' ')}</span></div>
         <p>Submitted by {change.requester} · {change.rationale}</p>
         {change.affected_items.length > 0 && <p><strong>May also affect:</strong> {change.affected_items.map((affected) => <a key={affected.work_item_id} href={`/projects/${projectId}/items/${affected.work_item_id}`}> #{affected.work_item_id} {affected.title}{affected.resolved_at ? ' (resolved)' : ''}</a>)}</p>}
+        <details className="quiet-disclosure"><summary>View proposed description</summary><p className="item-description">{change.proposed_description}</p></details>
         {change.review_note && <p>{change.review_note}</p>}
-        {project?.is_manager && change.status === 'awaiting_project_manager' && <div className="button-row">
+        {Boolean(project?.is_manager) && change.status === 'awaiting_project_manager' && <div className="button-row">
           <button onClick={() => reviewRequest(change.id, 'accept')}>Accept and update</button><button className="secondary" onClick={() => reviewRequest(change.id, 'decline')}>Decline</button>
         </div>}
-        {project?.is_team_lead && change.status === 'awaiting_team_lead' && <div className="button-row"><button onClick={() => reviewRequest(change.id, 'forward')}>Forward to project managers</button></div>}
+        {Boolean(project?.is_team_lead) && change.status === 'awaiting_team_lead' && <div className="button-row"><button onClick={() => reviewRequest(change.id, 'forward')}>Forward to project managers</button></div>}
       </article>)}</div>
     </details>}
+    </div>
   </div>
 }

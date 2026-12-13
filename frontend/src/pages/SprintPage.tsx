@@ -117,13 +117,13 @@ export default function SprintPage({ projectId, sprintId }: { projectId: number;
         {targetProgress !== null && <span>Target progress <strong>{targetProgress}%</strong></span>}
         <span>Work items <strong>{liveItems.length}</strong></span>
       </div>
-      {project?.is_manager && <div className="button-row sprint-controls">
+      {Boolean(project?.is_manager) && <div className="button-row sprint-controls">
         {sprint.status === 'planned' && <button onClick={() => void updateSprint('start')}>Start sprint</button>}
         {sprint.status === 'active' && <button onClick={() => void updateSprint('complete')}>Complete sprint</button>}
       </div>}
     </section>
 
-    {project?.is_manager && sprint.status !== 'completed' && <section className="panel"><h2>Plan work items</h2>
+    {Boolean(project?.is_manager) && sprint.status !== 'completed' && <section className="panel"><h2>Plan work items</h2>
       <p>Only items with team-decided story points can be planned.</p>
       {availableItems.length === 0 ? <p>No eligible work items are available.</p> : <form className="sprint-planner" onSubmit={addItems}>
         <fieldset className="sprint-select-list"><legend>Choose work items</legend>
@@ -147,7 +147,7 @@ export default function SprintPage({ projectId, sprintId }: { projectId: number;
             </select></label>}
           </div>
           {item.completed_points !== null && <p>Completed at {item.completed_points.toFixed(1)} team-decided points</p>}
-          {project?.is_manager && sprint.status !== 'completed' && !item.removed_at && <button className="secondary" onClick={() => void removeItem(item)}>Remove from sprint</button>}
+          {Boolean(project?.is_manager) && sprint.status !== 'completed' && !item.removed_at && <button className="secondary" onClick={() => void removeItem(item)}>Remove from sprint</button>}
         </article>)}
       </div>}
     </section>

@@ -46,6 +46,8 @@ def _project_payload(db, project_id: int, user_id: int):
     team_names = [item["name"] for item in teams]
     return {
         **dict(row),
+        "is_manager": bool(row["is_manager"]),
+        "is_team_lead": bool(row["is_team_lead"]),
         "teams": [dict(item) for item in teams],
         "team": ", ".join(team_names),
         "role": "project_manager" if row["is_manager"] else "member",

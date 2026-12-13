@@ -1,5 +1,6 @@
 // BEGIN SPRINT ANALYTICS (REMOVABLE)
 import { useEffect, useState, type FormEvent } from 'react'
+import Modal from '../components/Modal'
 import { api, type Project } from '../api'
 
 type Sprint = {
@@ -20,6 +21,7 @@ type Analytics = {
 }
 
 export default function AnalyticsPage({ projectId }: { projectId: number }) {
+  const [creatingSprint, setCreatingSprint] = useState(false)
   const [project, setProject] = useState<Project | null>(null)
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
   const [error, setError] = useState('')
@@ -48,19 +50,19 @@ export default function AnalyticsPage({ projectId }: { projectId: number }) {
           target_points: Number(fields.get('target_points')),
         }),
       })
-      form.reset(); setMessage('Sprint created. Add work items and start it when planning is complete.')
+      form.reset(); setCreatingSprint(false); setMessage('Sprint created. Add work items and start it when planning is complete.')
       await refresh()
       window.location.hash = `sprint-${sprint.id}`
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not create sprint.') }
   }
 
-  return <>
-    <p><a href={`/projects/${projectId}`}>{project?.name || 'Back to project'}</a></p>
-    <h1>Project analytics</h1>
-    {project && <p>{project.organization || 'Project'} · {project.team || 'No teams assigned'}</p>}
+  return <div className="analytics-page">
+    <div className="work-list-toolbar"><div><h2>Analytics</h2><p>Sprint delivery, team velocity, and requirement changes.</p></div>{Boolean(project?.is_manager) && <button onClick={() => setCreatingSprint(true)}>Create sprint</button>}</div>
     {error && <p role="alert" className="notice error-notice">{error}</p>}
     {message && <p role="status" className="notice">{message}</p>}
 
+    {!analytics && !error && <div className="page-loading" role="status">Loading analytics…</div>}
+    {analytics && <>
     <section className="panel"><h2>Team velocity</h2>
       {!analytics?.velocity_by_team.length ? <p>Add a team to this project to start tracking team velocity.</p> :
         <div className="velocity-grid">{analytics.velocity_by_team.map((team) => <article className="velocity-card" key={team.team_id}>
@@ -73,7 +75,7 @@ export default function AnalyticsPage({ projectId }: { projectId: number }) {
         </article>)}</div>}
     </section>
 
-    {project?.is_manager && <section className="panel"><h2>Create a sprint</h2>
+    {creatingSprint && <Modal title="Create sprint" onClose={() => setCreatingSprint(false)}>{error && <p role="alert" className="notice error-notice">{error}</p>}
       {analytics?.teams.length === 0 ? <p>Assign a team to the project before creating a sprint.</p> : <form className="sprint-form" onSubmit={createSprint}>
         <label>Team<select name="team_id" required defaultValue=""><option value="" disabled>Choose a team</option>{analytics?.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
         <label>Sprint name<input name="name" required maxLength={100} placeholder="Sprint 1" /></label>
@@ -83,7 +85,7 @@ export default function AnalyticsPage({ projectId }: { projectId: number }) {
         <label>Target story points<input name="target_points" type="number" min="0" max="100000" step="0.5" required defaultValue="0" /></label>
         <button type="submit">Create sprint</button>
       </form>}
-    </section>}
+    </Modal>}
 
     <section className="panel"><h2>Sprints</h2>
       {!analytics?.sprints.length ? <p>No sprints created yet.</p> : <div className="sprint-list">{analytics.sprints.map((sprint) => <article className="sprint-card" id={`sprint-${sprint.id}`} key={sprint.id}>
@@ -110,6 +112,7 @@ export default function AnalyticsPage({ projectId }: { projectId: number }) {
         <p><strong>{analytics?.requirement_changes.affected_item_count ?? 0}</strong><span> distinct affected items</span></p>
         <p><strong>{analytics?.requirement_changes.declined ?? 0}</strong><span> declined</span></p>
       </div>
+      <details className="analytics-recent"><summary>Recent requirement changes</summary>
       {!analytics?.requirement_changes.recent.length ? <p>No requirement changes recorded.</p> : <div className="request-list">{analytics.requirement_changes.recent.map((change) =>
         <article className="request-card" key={change.id}>
           <div className="item-title-row"><h3><a href={`/projects/${projectId}/items/${change.work_item_id}`}>{change.work_item_title}</a></h3><span className="status-label">{change.status.replaceAll('_', ' ')}</span></div>
@@ -119,7 +122,9 @@ export default function AnalyticsPage({ projectId }: { projectId: number }) {
           <p>{change.affected_count} other work item{change.affected_count === 1 ? '' : 's'} flagged</p>
         </article>
       )}</div>}
+      </details>
     </section>
-  </>
+    </>}
+  </div>
 }
 // END SPRINT ANALYTICS (REMOVABLE)

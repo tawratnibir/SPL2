@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import Modal from '../components/Modal'
+import Icon from '../components/Icon'
 import { api, type Project, type WorkItem } from '../api'
 
 type HistoryEvent = { id: number; event_type: string; details: string; created_at: string; actor: string | null }
@@ -15,6 +17,8 @@ type ChangeRequest = {
 }
 
 export default function WorkItemPage({ projectId, itemId }: { projectId: number; itemId: number }) {
+  const [tab, setTab] = useState<'overview' | 'changes' | 'history'>('overview')
+  const [editOpen, setEditOpen] = useState(false)
   const [project, setProject] = useState<Project | null>(null)
   const [item, setItem] = useState<WorkItem | null>(null)
   const [items, setItems] = useState<WorkItem[]>([])
@@ -119,6 +123,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
         body: JSON.stringify({ title: item?.title, description, change_reason: changeReason }),
       })
       await refresh()
+      setEditOpen(false)
       setMessage('Description updated. The suggested estimate was cleared; request a new estimate when ready.')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update the work item.') }
     finally { setLoading(false) }
@@ -203,7 +208,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
   if (!item) return <div className="work-item-view"><p><a href={`/projects/${projectId}`}>Back to project</a></p><p>{error || 'Loading work item…'}</p></div>
 
   return <div className="work-item-view">
-    <div className="repo-breadcrumb"><a href="/">Projects</a><span>/</span><a href={`/projects/${projectId}`}>{project?.name || 'Project'}</a><span>/</span><span>Work item #{item.id}</span></div>
+    <div className="repo-breadcrumb"><a href={`/projects/${projectId}`}>Work items</a><span>/</span><span>#{item.id}</span></div>
     <div className="work-item-layout">
       <aside className="work-item-rail" aria-label="Project work items">
         <div className="work-item-rail-heading"><h2>Work items</h2><span>{items.length}</span></div>
@@ -222,15 +227,17 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
       <div className="work-item-content">
         <header className="work-item-heading">
           <div className="work-item-heading-copy"><p className="eyebrow">Work item #{item.id}</p><h1>{item.title}</h1></div>
-          <a className="button-link secondary-link" href={`/projects/${projectId}/changes/new?item=${itemId}`}>Analyze change</a>
+          <button className="secondary" onClick={() => setEditOpen(true)}>Edit description</button>
         </header>
         {error && <p role="alert" className="notice error-notice">{error}</p>}
         {message && <p role="status" className="notice">{message}</p>}
 
+        <nav className="view-tabs" aria-label="Work item sections"><button aria-pressed={tab === 'overview'} className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}><Icon name="items" />Overview</button><button aria-pressed={tab === 'changes'} className={tab === 'changes' ? 'active' : ''} onClick={() => setTab('changes')}><Icon name="changes" />Requirement changes <span>{changesStartedHere.length + affectedBy.length}</span></button><button aria-pressed={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => { setTab('history'); void loadHistory() }}><Icon name="history" />History</button></nav>
         {affectedBy.length > 0 && <section className="impact-callout" aria-label="Potential requirement change impacts">
           <div className="impact-callout-icon" aria-hidden="true">!</div>
           <div className="impact-callout-body">
             <h2>Potentially affected by a requirement change</h2>
+            <details className="impact-review"><summary>Review {affectedBy.length} possible impact{affectedBy.length === 1 ? '' : 's'}</summary>
             {affectedBy.map(({ change, impact }) => <article key={change.id}>
               <p><a href={`/projects/${projectId}/items/${change.work_item_id}`}>Work item #{change.work_item_id}: {change.work_item_title}</a>
                 <span className="status-label">{change.status.replaceAll('_', ' ')}</span></p>
@@ -244,23 +251,16 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
                 </form>
               </details>
             </article>)}
+            </details>
           </div>
         </section>}
 
+        <div hidden={tab !== 'overview'} className="work-item-overview">
         <section className="work-item-description-block">
           <div className="section-heading"><h2>Description</h2><span>Work item #{item.id}</span></div>
           <p className="item-description">{item.description}</p>
         </section>
 
-        <details className="work-item-action quiet-disclosure">
-          <summary>Edit description</summary>
-          <p>Explain the reason for the update. The previous and new text will be saved in history.</p>
-          <form className="workspace-form" key={`${item.id}-${item.title}-${item.description}`} onSubmit={saveDescription}>
-            <label>Updated description<textarea name="description" rows={6} maxLength={5000} defaultValue={item.description} required /></label>
-            <label>Why did this description change?<textarea name="change_reason" rows={3} maxLength={2000} required /></label>
-            <button type="submit" disabled={loading}>{loading ? 'Saving…' : 'Save description'}</button>
-          </form>
-        </details>
 
         <section className="work-item-points">
           <h2>Story points</h2>
@@ -287,8 +287,20 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
           </details>
         </section>
 
-        <details className="work-item-action quiet-disclosure">
-          <summary>Request a requirement change</summary>
+        </div>
+        {editOpen && <Modal title="Edit description" onClose={() => setEditOpen(false)}>{error && <p role="alert" className="notice error-notice">{error}</p>}
+
+          <p>Explain the reason for the update. The previous and new text will be saved in history.</p>
+          <form className="workspace-form" key={`${item.id}-${item.title}-${item.description}`} onSubmit={saveDescription}>
+            <label>Updated description<textarea name="description" rows={6} maxLength={5000} defaultValue={item.description} required /></label>
+            <label>Why did this description change?<textarea name="change_reason" rows={3} maxLength={2000} required /></label>
+            <button type="submit" disabled={loading}>{loading ? 'Saving…' : 'Save description'}</button>
+          </form>
+        </Modal>}
+
+        <div hidden={tab !== 'changes'} className="work-item-changes">
+        <details className="work-item-action quiet-disclosure" open>
+          <summary>Propose a requirement change</summary>
           <p>Analyze possible impact, review the suggested items, then submit the change.</p>
           <form className="workspace-form" onSubmit={submitChange}>
             <label>Reason for the change<textarea name="rationale" required maxLength={3000} onChange={() => setChangeSubmitted(false)} /></label>
@@ -332,7 +344,9 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
           </article>)}
         </details>}
 
-        <details className="quiet-disclosure history-disclosure" onToggle={(event) => { if (event.currentTarget.open) void loadHistory() }}>
+        </div>
+        <div hidden={tab !== 'history'} className="work-item-history">
+        <details open className="quiet-disclosure history-disclosure" onToggle={(event) => { if (event.currentTarget.open) void loadHistory() }}>
           <summary>Work item history <span>{historyLoaded ? history.length : 'View'}</span></summary>
           {historyLoading ? <p>Loading history…</p> : historyLoaded && history.length === 0 ? <p>No history recorded.</p> : historyLoaded &&
             <ol className="history-list">{history.map((entry) => <li key={entry.id}>
@@ -341,6 +355,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
               <pre>{formatDetails(entry.details)}</pre>
             </li>)}</ol>}
         </details>
+        </div>
       </div>
     </div>
   </div>

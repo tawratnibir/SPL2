@@ -78,8 +78,8 @@
   font-size: 0.95rem;
   font-weight: 500;
   color: #ffffff;
-  background: var(--border-strong);
-  border: 1px solid var(--border-strong);
+  background: var(--control);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   padding: 0.7rem 1rem;
   cursor: pointer;

@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import Modal from '../components/Modal'
+import Icon from '../components/Icon'
 import { api, type Team, type User } from '../api'
 
 type Organization = { id: number; name: string; is_owner: boolean; can_create_team: boolean }
@@ -8,6 +10,8 @@ type LeaveTeamResult = { promoted_team_lead: { name: string; username: string | 
 type LeaveOrganizationResult = { promoted_team_leads: { name: string; username: string | null }[] }
 
 export default function ProfilePage() {
+  const [tab, setTab] = useState<'account' | 'teams' | 'organizations'>('account')
+  const [passwordOpen, setPasswordOpen] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [context, setContext] = useState<Context>({ teams: [], organizations: [] })
   const [organizationMembers, setOrganizationMembers] = useState<Record<number, OrganizationMember[]>>({})
@@ -60,6 +64,7 @@ export default function ProfilePage() {
       })
       setUser(await api<User>('/api/me'))
       form.reset()
+      setPasswordOpen(false)
       setMessage(user?.has_password ? 'Password changed.' : 'Password added. You can now sign in with email and password.')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update your password.')
@@ -121,18 +126,20 @@ export default function ProfilePage() {
   }
 
   return <div className="profile-page">
-    <header className="profile-heading">
-      <div><p className="eyebrow">Account</p><h1>Your profile</h1><p>Manage your account and workspace memberships.</p></div>
-      <div className="profile-quick-actions">
-        <a className="button-link secondary-link" href="/teams/join">Join a team</a>
-        <a className="button-link" href="/organizations/new">Create organization</a>
-      </div>
-    </header>
+    <aside className="profile-identity">
+      <div className="profile-avatar" role="img" aria-label={user ? `${user.name}'s initials` : 'Profile'}>{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase() || '…'}</div>
+      <h1>{user?.name || 'Your profile'}</h1><p className="profile-handle">{user?.username ? `@${user.username}` : 'Loading account…'}</p>
+      <a className="button-link secondary-link profile-project-link" href="/">View your projects</a>
+      <div className="profile-membership-counts"><span><Icon name="teams" /><strong>{context.teams.length}</strong> teams</span><span><Icon name="organizations" /><strong>{context.organizations.length}</strong> organizations</span></div>
+      {user && <p className="profile-sidebar-email">{user.email}</p>}
+    </aside>
+    <div className="profile-body">
     {error && <p role="alert" className="notice error-notice">{error}</p>}
     {message && <p role="status" className="notice">{message}</p>}
 
+    <nav className="view-tabs" aria-label="Profile sections">{(['account', 'teams', 'organizations'] as const).map((section) => <button key={section} aria-pressed={tab === section} className={tab === section ? 'active' : ''} onClick={() => setTab(section)}><Icon name={section} />{section === 'account' ? 'Overview' : section === 'teams' ? 'Teams' : 'Organizations'}{section !== 'account' && <span className="tab-count">{section === 'teams' ? context.teams.length : context.organizations.length}</span>}</button>)}</nav>
     <div className="profile-grid">
-      <section className="panel profile-panel">
+      <section hidden={tab !== 'account'} className="panel profile-panel">
         <div className="profile-panel-heading"><div><h2>Account details</h2><p>Your name and unique username identify you across TaskCraft.</p></div></div>
         {user ? <dl className="profile-details">
           <div><dt>Name</dt><dd>{user.name}</dd></div>
@@ -141,39 +148,39 @@ export default function ProfilePage() {
         </dl> : <p>Loading account…</p>}
       </section>
 
-      <section className="panel profile-panel">
-        <div className="profile-panel-heading"><div><h2>{user?.has_password ? 'Change password' : 'Add a password'}</h2>
-          <p>{user?.has_password ? 'Use your current password to choose a new one.' : 'Your account uses Google sign-in. Adding a password also enables email and password sign-in.'}</p></div></div>
+      <section hidden={tab !== 'account'} className="panel profile-panel account-security-row"><div><h2>Password</h2><p>{user?.has_password ? 'Update the password you use to sign in.' : 'Add a password for email sign-in.'}</p></div><button className="secondary" onClick={() => { setError(''); setPasswordOpen(true) }}>{user?.has_password ? 'Change password' : 'Add password'}</button></section>
+      {passwordOpen && <Modal title={user?.has_password ? 'Change password' : 'Add password'} onClose={() => setPasswordOpen(false)}>
+        {error && <p role="alert" className="notice error-notice">{error}</p>}
         {user ? <form className="workspace-form profile-password-form" onSubmit={changePassword}>
           {user.has_password && <label>Current password<input name="current_password" type="password" autoComplete="current-password" required /></label>}
           <label>New password<input name="new_password" type="password" minLength={8} maxLength={128} autoComplete="new-password" required /></label>
           <label>Confirm new password<input name="confirm_password" type="password" minLength={8} maxLength={128} autoComplete="new-password" required /></label>
           <button type="submit" disabled={busyAction === 'password'}>{busyAction === 'password' ? 'Saving…' : user.has_password ? 'Change password' : 'Add password'}</button>
         </form> : <p>Loading account…</p>}
-      </section>
+      </Modal>}
 
-      <section className="panel profile-panel">
-        <div className="profile-panel-heading"><div><h2>Organizations</h2><p>Your organization memberships and ownership.</p></div></div>
+      <section hidden={tab !== 'organizations'} className="panel profile-panel">
+        <div className="profile-panel-heading"><div><h2>Organizations</h2><p>Your organization memberships and ownership.</p><a className="button-link" href="/organizations/new">Create organization</a></div></div>
         {context.organizations.length === 0 ? <p className="profile-empty">You are not part of an organization yet.</p> : <ul className="profile-membership-list">
           {context.organizations.map((organization) => {
             const members = organizationMembers[organization.id] ?? []
             return <li key={organization.id}>
               <div className="profile-membership-main"><div><strong>{organization.name}</strong><span>{organization.is_owner ? 'Owner' : 'Member'}</span></div>
-                {organization.is_owner ? members.length > 0 ? <div className="profile-leave-organization">
+                {organization.is_owner ? members.length > 0 ? <details className="profile-leave-disclosure"><summary>Leave organization</summary><div className="profile-leave-organization">
                   <label>Transfer ownership to<select value={successors[organization.id] ?? ''} onChange={(event) => setSuccessors((current) => ({ ...current, [organization.id]: event.target.value }))}>
                     <option value="">Choose a member</option>
                     {members.map((member) => <option key={member.id} value={member.id}>{member.name}{member.username ? ` · @${member.username}` : ''}</option>)}
                   </select></label>
                   <button className="secondary" disabled={busyAction === `organization-${organization.id}`} onClick={() => void leaveOrganization(organization)}>Transfer and leave</button>
-                </div> : <p className="profile-membership-note">Add another member before leaving. <a href="/teams">Manage teams</a> to create a team and invite them.</p> : <button className="secondary" disabled={busyAction === `organization-${organization.id}`} onClick={() => void leaveOrganization(organization)}>Leave organization</button>}
+                </div></details> : <p className="profile-membership-note">Add another member before leaving. <a href="/teams">Manage teams</a> to create a team and invite them.</p> : <button className="secondary" disabled={busyAction === `organization-${organization.id}`} onClick={() => void leaveOrganization(organization)}>Leave organization</button>}
               </div>
             </li>
           })}
         </ul>}
       </section>
 
-      <section className="panel profile-panel">
-        <div className="profile-panel-heading"><div><h2>Teams</h2><p>Leave teams or open one to see its projects and members.</p></div></div>
+      <section hidden={tab !== 'teams'} className="panel profile-panel">
+        <div className="profile-panel-heading"><div><h2>Teams</h2><p>Your team memberships.</p><div className="profile-section-actions"><a className="button-link" href="/teams/join">Join a team</a><a className="button-link secondary-link" href="/teams">Manage teams</a></div></div></div>
         {context.teams.length === 0 ? <p className="profile-empty">You are not in any teams yet.</p> : <ul className="profile-membership-list">
           {context.teams.map((team) => <li key={team.id}>
             <div className="profile-membership-main"><div><a href={`/teams/${team.id}`}><strong>{team.name}</strong></a><span>{team.organization} · {team.role.replaceAll('_', ' ')}</span></div>
@@ -182,6 +189,7 @@ export default function ProfilePage() {
           </li>)}
         </ul>}
       </section>
+    </div>
     </div>
   </div>
 }

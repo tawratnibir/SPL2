@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import ProjectLayout from './components/ProjectLayout'
 import AuthPage from './pages/AuthPage'
 import CompleteProfilePage from './pages/CompleteProfilePage'
 // BEGIN SPRINT ANALYTICS (REMOVABLE)
@@ -23,7 +25,35 @@ import TeamsPage from './pages/TeamsPage'
 import WorkspaceLayout from './components/WorkspaceLayout'
 
 function App() {
-  const path = window.location.pathname.replace(/\/$/, '') || '/'
+  const [location, setLocation] = useState(() => window.location.pathname + window.location.search + window.location.hash)
+  useEffect(() => {
+    const update = () => setLocation(window.location.pathname + window.location.search + window.location.hash)
+    const navigate = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const anchor = event.target instanceof Element ? event.target.closest('a') : null
+      if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self')) return
+      const url = new URL(anchor.href, window.location.href)
+      if (url.origin !== window.location.origin || url.pathname === '/estimate') return
+      event.preventDefault()
+      anchor.closest('details.account-menu')?.removeAttribute('open')
+      if (url.href === window.location.href) return
+      const pathChanged = url.pathname !== window.location.pathname
+      window.history.pushState({}, '', url.pathname + url.search + url.hash)
+      window.dispatchEvent(new Event('app:navigate'))
+      if (pathChanged) window.scrollTo(0, 0)
+    }
+    window.addEventListener('popstate', update)
+    window.addEventListener('hashchange', update)
+    window.addEventListener('app:navigate', update)
+    document.addEventListener('click', navigate)
+    return () => {
+      window.removeEventListener('popstate', update)
+      window.removeEventListener('hashchange', update)
+      window.removeEventListener('app:navigate', update)
+      document.removeEventListener('click', navigate)
+    }
+  }, [])
+  const path = location.split(/[?#]/)[0].replace(/\/$/, '') || '/'
   const parts = path.split('/').filter(Boolean)
 
   if (path === '/login') return <AuthPage registering={false} />
@@ -90,7 +120,8 @@ function App() {
     page = <><h1>Page not found</h1><p><a href="/">Return to projects</a></p></>
   }
 
-  return <WorkspaceLayout>{page}</WorkspaceLayout>
+  const projectId = parts[0] === 'projects' && /^\d+$/.test(parts[1] ?? '') ? Number(parts[1]) : null
+  return <WorkspaceLayout>{projectId !== null ? <ProjectLayout key={projectId} projectId={projectId}>{page}</ProjectLayout> : page}</WorkspaceLayout>
 }
 
 export default App

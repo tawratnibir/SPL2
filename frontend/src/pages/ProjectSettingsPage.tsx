@@ -134,21 +134,12 @@ export default function ProjectSettingsPage({ projectId }: { projectId: number }
   const availableTeams = teams.filter((team) => !project?.teams?.some((assigned) => assigned.id === team.id))
 
   return <div className="repo-view project-settings-page">
-    <div className="repo-breadcrumb"><a href="/">Projects</a><span>/</span><a href={`/projects/${projectId}`}>{project?.name ?? 'Project'}</a><span>/</span><span>Settings</span></div>
-    <header className="repo-heading">
-      <div className="repo-heading-title"><h1>{project?.name ?? 'Project'}</h1><span className="repo-tag">Settings</span></div>
-      <p>Manage project access and rules.</p>
-    </header>
-    <nav className="repo-tabs" aria-label="Project sections">
-      <a href={`/projects/${projectId}`}>Work items</a>
-      <a href={`/projects/${projectId}/changes/new`}>Requirement changes</a>
-      <a href={`/projects/${projectId}/analytics`}>Analytics</a>
-      {project?.is_manager && <a className="selected" href={`/projects/${projectId}/settings`}>Settings</a>}
-    </nav>
+
+    <div className="work-list-toolbar"><div><h2>Settings</h2><p>Manage project access, permissions, and requirement review.</p></div></div>
 
     {error && <p role="alert" className="notice error-notice">{error}</p>}
     {message && <p role="status" className="notice">{message}</p>}
-    {!project ? <p>Loading project settings…</p> : !project.is_manager ? <section className="settings-panel"><h2>Project manager access required</h2><p>Only project managers can view or change these settings.</p></section> : <>
+    {!project ? !error && <div className="page-loading" role="status">Loading project settings…</div> : !project.is_manager ? <section className="settings-panel"><h2>Project manager access required</h2><p>Only project managers can view or change these settings.</p></section> : <>
       <section className="settings-panel">
         <div className="settings-panel-heading"><div><h2>Project options</h2><p>Choose who can add work items and how requirement changes are reviewed.</p></div></div>
         <form className="workspace-form settings-options-form" onSubmit={saveOptions} key={`${project.allow_work_item_creation}-${project.change_request_route}-${project.estimator_project}`}>
