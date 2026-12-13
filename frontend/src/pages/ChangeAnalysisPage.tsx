@@ -70,7 +70,7 @@ export default function ChangeAnalysisPage({ projectId }: { projectId: number })
           <li>Refinement of items missed in the first review</li>
           <li>Ranking of the combined suggestions</li>
         </ol>
-        {analyzing && <p role="status">Gemini is running these steps. This may take a moment.</p>}
+        {analyzing && <p role="status">Groq is reviewing the project work items. This may take a moment.</p>}
         {analysis && <ul>{analysis.steps.map((step) => (
           <li key={step.name}>{step.name}: reviewed {step.reviewed}, suggested {step.suggested}</li>
         ))}</ul>}

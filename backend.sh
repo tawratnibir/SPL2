@@ -2,10 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$ROOT_DIR/backend"
+cd "$ROOT_DIR"
 
-if [ -x ".venv/bin/uvicorn" ]; then
-  UVICORN=".venv/bin/uvicorn"
+if [ -x "$ROOT_DIR/.venv/bin/uvicorn" ]; then
+  UVICORN="$ROOT_DIR/.venv/bin/uvicorn"
+elif [ -x "$ROOT_DIR/backend/.venv/bin/uvicorn" ]; then
+  UVICORN="$ROOT_DIR/backend/.venv/bin/uvicorn"
 elif command -v uvicorn >/dev/null 2>&1; then
   UVICORN="uvicorn"
 else
@@ -33,7 +35,7 @@ for arg in "$@"; do
 done
 
 if [ "$USE_RELOAD" = true ]; then
-  exec "$UVICORN" app.main:app --host "$HOST" --port "$PORT" --reload --reload-dir app "${ARGS[@]}"
+  exec "$UVICORN" backend.main:app --host "$HOST" --port "$PORT" --reload --reload-dir backend "${ARGS[@]}"
 fi
 
-exec "$UVICORN" app.main:app --host "$HOST" --port "$PORT" "${ARGS[@]}"
+exec "$UVICORN" backend.main:app --host "$HOST" --port "$PORT" "${ARGS[@]}"

@@ -40,6 +40,32 @@ TaskCraft is designed to give software development teams clear, data-backed visi
 - **Backend & ML:** Python, FastAPI / REST API, Node.js / Express.js
 - **Database & Hosting:** PostgreSQL, Supabase, Vercel, Railway / Render, GitHub
 
+## Local development
+
+Install the backend requirements into the project virtual environment, then start the unified API from the repository root:
+
+```bash
+uv venv
+uv pip install --python .venv/bin/python -r backend/requirements.txt
+./backend.sh
+```
+
+Copy `backend/.env.example` to `backend/.env` for backend settings. Set `GROQ_API_KEY` for change impact analysis.
+
+For Google sign-in, create a Google OAuth Web client ID and set `GOOGLE_CLIENT_ID` in `backend/.env` and the same value as `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`. Add the frontend origin (for local development, `http://localhost:5173`) to the OAuth client's authorized JavaScript origins.
+
+For verification and invitation email, set `SMTP_USERNAME` to the Gmail/Google Workspace sender and `SMTP_PASSWORD` to a Google App Password. The default SMTP host is `smtp.gmail.com` on port `587` with STARTTLS. Set `SMTP_FROM` if the sender address should differ and `APP_BASE_URL` to the frontend's public URL. Gmail App Passwords require 2-Step Verification on the sender account.
+
+In another terminal, start the frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend proxies `/api` requests to the local FastAPI server on port 8000.
+
 ## Team & Supervision
 
 - **Students:** M Hasebur Rahman Sinha (Roll: 1620), Md Tawrat Hossen Nibir (Roll: 1625)

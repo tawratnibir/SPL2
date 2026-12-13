@@ -1,6 +1,6 @@
 from functools import lru_cache
 from gradio_client import Client
-from app.config import HF_SPACE_ID, HF_TOKEN
+from ..config import HF_SPACE_ID, HF_TOKEN
 
 KNOWN_PROJECTS: tuple[str, ...] = (
     "APSTUD",
@@ -25,7 +25,9 @@ KNOWN_PROJECTS: tuple[str, ...] = (
 
 @lru_cache(maxsize=1)
 def get_hf_client() -> Client:
-    return Client(HF_SPACE_ID, token=HF_TOKEN)
+    # Model startup and ZeroGPU queueing can take longer than the client's
+    # default HTTP read timeout. Keep enough time for a cold start to finish.
+    return Client(HF_SPACE_ID, hf_token=HF_TOKEN, httpx_kwargs={"timeout": 300})
 
 
 def predict_story_points(

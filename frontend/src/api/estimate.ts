@@ -5,8 +5,7 @@ import type {
   ProjectsResponse,
 } from "../types";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 
 export const FALLBACK_PROJECTS: readonly string[] = [
   "APSTUD",
@@ -46,7 +45,7 @@ async function parseErrorMessage(response: Response): Promise<string> {
 
 export async function fetchKnownProjects(): Promise<string[]> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/projects`);
+    const response = await fetch(`${API_BASE_URL}/api/story-point-projects`);
     if (!response.ok) return [];
     const data = (await response.json()) as ProjectsResponse;
     return Array.isArray(data.projects) ? data.projects : [];
