@@ -15,6 +15,7 @@ from .database import connect
 from .email_service import send_email
 from .schemas import (
     AccountInput,
+    ChangePasswordInput,
     GoogleLoginInput,
     LoginInput,
     ResendVerificationInput,
@@ -249,4 +250,21 @@ def me(request: Request):
         user = authenticated_user(request, db)
         if not user["email_verified"]:
             raise HTTPException(status_code=403, detail="Verify your email before continuing")
-        return _public_user(user)
+        return {**_public_user(user), "has_password": bool(user["password_hash"])}
+
+
+@router.post("/api/change-password")
+def change_password(data: ChangePasswordInput, request: Request):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        if user["password_hash"]:
+            if not data.current_password:
+                raise HTTPException(status_code=422, detail="Enter your current password")
+            if not password_matches(data.current_password, user["password_hash"]):
+                raise HTTPException(status_code=401, detail="Current password is incorrect")
+        db.execute("UPDATE users SET password_hash=? WHERE id=?",
+                   (password_hash(data.new_password), user["id"]))
+        session_token = request.cookies.get("taskcraft_session")
+        db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?",
+                   (user["id"], session_token or ""))
+        return {"message": "Password updated", "has_password": True}

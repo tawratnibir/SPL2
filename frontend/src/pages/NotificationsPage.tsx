@@ -39,7 +39,9 @@ export default function NotificationsPage() {
           {notification.created_at && <time>{new Date(notification.created_at + 'Z').toLocaleString()}</time>}
         </div>
         {notification.kind === 'invitation' && <button onClick={() => acceptInvite(String(notification.id))}>Accept invitation</button>}
-        {notification.project_id && <a className="button-link" href={`/projects/${notification.project_id}`}>Open project</a>}
+        {notification.project_id && <a className="button-link" href={notification.change_request_id
+          ? `/projects/${notification.project_id}#change-request-${notification.change_request_id}`
+          : `/projects/${notification.project_id}`}>{notification.change_request_id ? 'Review requirement change' : 'Open project'}</a>}
         {notification.kind !== 'invitation' && !notification.read_at && typeof notification.id === 'number' && <button className="secondary" onClick={() => markRead(notification.id)}>Mark read</button>}
       </article>)}
     </div>}

@@ -124,13 +124,13 @@ export default function SprintPage({ projectId, sprintId }: { projectId: number;
     </section>
 
     {project?.is_manager && sprint.status !== 'completed' && <section className="panel"><h2>Plan work items</h2>
-      <p>Only items with team accepted story points can be planned.</p>
+      <p>Only items with team-decided story points can be planned.</p>
       {availableItems.length === 0 ? <p>No eligible work items are available.</p> : <form className="sprint-planner" onSubmit={addItems}>
         <fieldset className="sprint-select-list"><legend>Choose work items</legend>
           {availableItems.map((item) => <label className="sprint-item-option" key={item.id}>
             <input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setSelected((current) => event.target.checked
               ? [...current, item.id] : current.filter((id) => id !== item.id))} />
-            <span><strong>{item.title}</strong><small>{item.accepted_points?.toFixed(1)} accepted points</small></span>
+            <span><strong>{item.title}</strong><small>{item.accepted_points?.toFixed(1)} team-decided points</small></span>
           </label>)}
         </fieldset>
         <button type="submit" disabled={selected.length === 0}>Add selected items</button>
@@ -146,7 +146,7 @@ export default function SprintPage({ projectId, sprintId }: { projectId: number;
               <option value="backlog">Backlog</option><option value="in_progress">In progress</option><option value="done">Done</option>
             </select></label>}
           </div>
-          {item.completed_points !== null && <p>Completed at {item.completed_points.toFixed(1)} accepted points</p>}
+          {item.completed_points !== null && <p>Completed at {item.completed_points.toFixed(1)} team-decided points</p>}
           {project?.is_manager && sprint.status !== 'completed' && !item.removed_at && <button className="secondary" onClick={() => void removeItem(item)}>Remove from sprint</button>}
         </article>)}
       </div>}

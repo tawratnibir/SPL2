@@ -42,13 +42,14 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
         <div><a className="brand" href="/">TaskCraft</a><p><a className="profile-link" href="/profile"><strong>{user.name}</strong> @{user.username}</a><span className="context-label">{contextLabel}</span></p></div>
         <button className="secondary" onClick={logout}>Log out</button>
       </header>
-      <nav aria-label="Workspace">
+      <nav className="workspace-nav" aria-label="Workspace">
+        <a className="workspace-notifications-link" href="/notifications" aria-label={`Notifications${importantCount ? `, ${importantCount} unread` : ''}`}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v2.2c0 .7-.25 1.38-.7 1.9L3 13.1v1.1h14v-1.1l-1.3-1.5a2.9 2.9 0 0 1-.7-1.9V7.5a5 5 0 0 0-5-5Zm-2 13.2a2 2 0 0 0 4 0" /></svg>
+          <span>Notifications</span>{importantCount > 0 && <span className="notification-count">{importantCount > 99 ? '99+' : importantCount}</span>}
+        </a>
         <a href="/">Projects</a>
         <a href="/projects/new">New project</a>
-        <a href="/notifications">Notifications{importantCount ? ` (${importantCount})` : ''}</a>
         <a href="/teams">Teams</a>
-        <a href="/teams/join">Join a team</a>
-        <a href="/organizations/new">New organization</a>
       </nav>
       {children}
     </main>

@@ -14,7 +14,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return response.json()
 }
 
-export type User = { id: number; name: string; email: string; username: string | null; email_verified: boolean }
+export type User = { id: number; name: string; email: string; username: string | null; email_verified: boolean; has_password?: boolean }
 export type Team = { id: number; name: string; organization: string; organization_id?: number; role: string }
 export type Project = {
   id: number
@@ -31,7 +31,7 @@ export type Project = {
   change_request_route?: 'project_manager' | 'team_lead'
   estimator_project?: string
 }
-export type ProjectMember = { id: number; name: string; email: string; role: 'project_manager' | 'member' }
+export type ProjectMember = { id: number; name: string; email: string; username?: string | null; role: 'project_manager' | 'member' }
 export type WorkItem = {
   id: number; project_id: number; title: string; description: string;
   suggested_points: number | null; accepted_points: number | null;

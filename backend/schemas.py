@@ -15,6 +15,11 @@ class LoginInput(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class ChangePasswordInput(BaseModel):
+    current_password: str = Field(default="", max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class GoogleLoginInput(BaseModel):
     credential: str = Field(min_length=20, max_length=10000)
 
@@ -61,10 +66,23 @@ class AcceptInvitationInput(BaseModel):
     code: str = Field(min_length=6, max_length=128)
 
 
+class LeaveOrganizationInput(BaseModel):
+    transfer_to_user_id: int | None = None
+
+
 class WorkItemInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=160)
     description: str = Field(min_length=1, max_length=5000)
+
+
+class WorkItemEditInput(WorkItemInput):
+    change_reason: str = Field(min_length=1, max_length=2000)
+
+
+class ImpactResolutionInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    note: str = Field(default="", max_length=1000)
 
 
 class ProjectCreateInput(BaseModel):
@@ -77,6 +95,7 @@ class ProjectCreateInput(BaseModel):
 
 class ProjectSettingsInput(BaseModel):
     allow_work_item_creation: str = Field(pattern="^(team_members|team_leads)$")
+    change_request_route: str = Field(default="project_manager", pattern="^(project_manager|team_lead)$")
     estimator_project: str = Field(default="", max_length=100)
 
 

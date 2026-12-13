@@ -1,14 +1,11 @@
-import logging
-
 from fastapi import APIRouter, HTTPException, Request
 
 from .database import connect
-from .schemas import ChangeRequestInput, ChangeRequestReviewInput
+from .schemas import ChangeRequestInput, ChangeRequestReviewInput, ImpactResolutionInput
 from .security import is_project_manager, require_project_member, signed_in_user
 from .work_items import add_history
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 def _notify(db, user_ids, kind, title, body, project_id, item_id=None, request_id=None):
@@ -42,43 +39,6 @@ def _project_users(db, project_id):
     return [row["user_id"] for row in rows]
 
 
-def _apply_change(db, project_id, request_id, item_id, actor_id, proposed_description, affected_rows, review_note=""):
-    calibration = db.execute("SELECT estimator_project FROM projects WHERE id=?", (project_id,)).fetchone()["estimator_project"]
-    old = db.execute("SELECT description FROM work_items WHERE id=?", (item_id,)).fetchone()
-    db.execute("UPDATE work_items SET description=? WHERE id=?", (proposed_description, item_id))
-    add_history(db, item_id, actor_id, "change_request_applied", {
-        "request_id": request_id,
-        "before": old["description"],
-        "after": proposed_description,
-        "review_note": review_note,
-    })
-    rows = [item_id, *[row["work_item_id"] for row in affected_rows]]
-    reasons = {row["work_item_id"]: row["reason"] for row in affected_rows}
-    for affected_id in rows:
-        work_item = db.execute("SELECT title,description FROM work_items WHERE id=?", (affected_id,)).fetchone()
-        if work_item is None:
-            continue
-        if affected_id != item_id:
-            add_history(db, affected_id, actor_id, "change_may_affect_item",
-                        {"change_request_id": request_id, "reason": reasons.get(affected_id, "")})
-        try:
-            from .app.services.gemsp_client import predict_story_points
-            points, details = predict_story_points(work_item["title"], work_item["description"], calibration)
-            db.execute("UPDATE work_items SET suggested_points=? WHERE id=?", (points, affected_id))
-            add_history(db, affected_id, actor_id, "suggested_points_changed",
-                        {"points": points, "details": details, "change_request_id": request_id})
-        except Exception:
-            logger.exception("Could not recalculate story points for item %s after change request %s",
-                             affected_id, request_id)
-            add_history(db, affected_id, actor_id, "suggested_recalculation_failed",
-                        {"change_request_id": request_id})
-    for affected_id in rows:
-        _notify(db, _project_users(db, project_id), "requirement_changed", "Requirement change applied",
-                "A change may affect this work item. Review its description and suggested story points.",
-                project_id, affected_id, request_id)
-    return len(rows)
-
-
 @router.get("/api/projects/{project_id}/change-requests")
 def list_change_requests(project_id: int, request: Request):
     with connect() as db:
@@ -94,11 +54,46 @@ def list_change_requests(project_id: int, request: Request):
         for row in rows:
             payload = dict(row)
             payload["affected_items"] = [dict(x) for x in db.execute(
-                """SELECT i.work_item_id,i.reason,w.title FROM change_request_impacts i
-                   JOIN work_items w ON w.id=i.work_item_id WHERE i.request_id=?""", (row["id"],)
+                """SELECT i.work_item_id,i.reason,i.resolved_at,i.resolved_by,i.resolution_note,
+                          resolver.name AS resolved_by_name,w.title
+                   FROM change_request_impacts i JOIN work_items w ON w.id=i.work_item_id
+                   LEFT JOIN users resolver ON resolver.id=i.resolved_by
+                   WHERE i.request_id=?""", (row["id"],)
             ).fetchall()]
             result.append(payload)
         return result
+
+
+@router.post("/api/projects/{project_id}/items/{item_id}/impacts/{request_id}/resolve")
+def resolve_change_impact(
+    project_id: int, item_id: int, request_id: int, data: ImpactResolutionInput, request: Request
+):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        require_project_member(db, user["id"], project_id)
+        impact = db.execute(
+            """SELECT i.resolved_at,c.status FROM change_request_impacts i
+               JOIN change_requests c ON c.id=i.request_id
+               WHERE i.request_id=? AND i.work_item_id=? AND c.project_id=?""",
+            (request_id, item_id, project_id),
+        ).fetchone()
+        if impact is None:
+            raise HTTPException(status_code=404, detail="Requirement change impact not found")
+        if impact["status"] == "declined":
+            raise HTTPException(status_code=409, detail="A declined change cannot have an active impact")
+        if impact["resolved_at"]:
+            return {"resolved": True, "already_resolved": True}
+        db.execute(
+            """UPDATE change_request_impacts
+               SET resolved_at=CURRENT_TIMESTAMP,resolved_by=?,resolution_note=?
+               WHERE request_id=? AND work_item_id=? AND resolved_at IS NULL""",
+            (user["id"], data.note.strip(), request_id, item_id),
+        )
+        add_history(db, item_id, user["id"], "change_impact_resolved", {
+            "change_request_id": request_id,
+            "note": data.note.strip(),
+        })
+        return {"resolved": True, "already_resolved": False}
 
 
 @router.post("/api/projects/{project_id}/items/{item_id}/change-requests", status_code=201)
@@ -109,11 +104,16 @@ def create_change_request(project_id: int, item_id: int, data: ChangeRequestInpu
         item = db.execute("SELECT id,title FROM work_items WHERE id=? AND project_id=?", (item_id, project_id)).fetchone()
         if item is None:
             raise HTTPException(status_code=404, detail="Work item not found")
+        project = db.execute(
+            "SELECT change_request_route FROM projects WHERE id=?", (project_id,)
+        ).fetchone()
+        team_leads = _project_leads(db, project_id) if project["change_request_route"] == "team_lead" else []
+        status = "awaiting_team_lead" if team_leads else "awaiting_project_manager"
         result = db.execute(
             """INSERT INTO change_requests
                (project_id,work_item_id,requester_id,rationale,proposed_description,status)
                VALUES (?,?,?,?,?,?)""",
-            (project_id, item_id, user["id"], data.rationale, data.proposed_description, "accepted"),
+            (project_id, item_id, user["id"], data.rationale, data.proposed_description, status),
         )
         request_id = result.lastrowid
         for impact in data.affected_items:
@@ -124,14 +124,19 @@ def create_change_request(project_id: int, item_id: int, data: ChangeRequestInpu
             if valid:
                 db.execute("INSERT OR IGNORE INTO change_request_impacts (request_id,work_item_id,reason) VALUES (?,?,?)",
                            (request_id, affected_id, str(impact.get("reason", ""))[:1000]))
-        affected_rows = db.execute(
-            "SELECT work_item_id,reason FROM change_request_impacts WHERE request_id=?", (request_id,)
-        ).fetchall()
         db.execute("UPDATE change_requests SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (request_id,))
         add_history(db, item_id, user["id"], "change_request_submitted", {"request_id": request_id, "rationale": data.rationale})
-        _apply_change(db, project_id, request_id, item_id, user["id"], data.proposed_description, affected_rows,
-                      "Applied immediately when submitted.")
-        return {"id": request_id, "status": "accepted"}
+        if status == "awaiting_team_lead":
+            _notify(db, team_leads, "change_request", "Requirement change needs team lead review",
+                    f"A change was proposed for {item['title']}.", project_id, item_id, request_id)
+        else:
+            managers = [row["user_id"] for row in db.execute(
+                "SELECT user_id FROM project_members WHERE project_id=? AND role='project_manager'",
+                (project_id,),
+            ).fetchall()]
+            _notify(db, managers, "change_request", "Requirement change needs review",
+                    f"A change was proposed for {item['title']}.", project_id, item_id, request_id)
+        return {"id": request_id, "status": status}
 
 
 @router.post("/api/projects/{project_id}/change-requests/{request_id}/review")
@@ -159,7 +164,7 @@ def review_change_request(project_id: int, request_id: int, data: ChangeRequestR
             raise HTTPException(status_code=403, detail="Only a project manager can make the final decision")
         if change["status"] == "awaiting_team_lead":
             raise HTTPException(status_code=409, detail="A team lead must forward this request before the manager decision")
-        if change["status"] not in ("awaiting_team_lead", "awaiting_project_manager"):
+        if change["status"] != "awaiting_project_manager":
             raise HTTPException(status_code=409, detail="This request has already been decided")
         if data.action not in ("accept", "decline"):
             raise HTTPException(status_code=422, detail="Choose accept or decline")

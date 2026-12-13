@@ -6,10 +6,41 @@ from fastapi import APIRouter, HTTPException, Request
 from .app.config import APP_BASE_URL
 from .database import connect
 from .email_service import send_email
-from .schemas import AcceptInvitationInput, InvitationInput, OrganizationInput, TeamInput
+from .schemas import (
+    AcceptInvitationInput,
+    InvitationInput,
+    LeaveOrganizationInput,
+    OrganizationInput,
+    TeamInput,
+)
 from .security import clean_email, require_team_member, signed_in_user
 
 router = APIRouter()
+
+
+def _remove_team_membership(db, user_id: int, team_id: int):
+    membership = db.execute(
+        "SELECT role FROM team_members WHERE user_id=? AND team_id=?", (user_id, team_id)
+    ).fetchone()
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Team membership not found")
+    promoted = None
+    if membership["role"] == "team_lead" and not db.execute(
+        "SELECT 1 FROM team_members WHERE team_id=? AND role='team_lead' AND user_id<>?",
+        (team_id, user_id),
+    ).fetchone():
+        successor = db.execute(
+            """SELECT tm.user_id,u.name,u.username FROM team_members tm
+               JOIN users u ON u.id=tm.user_id
+               WHERE tm.team_id=? AND tm.user_id<>? ORDER BY tm.user_id LIMIT 1""",
+            (team_id, user_id),
+        ).fetchone()
+        if successor:
+            db.execute("UPDATE team_members SET role='team_lead' WHERE team_id=? AND user_id=?",
+                       (team_id, successor["user_id"]))
+            promoted = {"name": successor["name"], "username": successor["username"]}
+    db.execute("DELETE FROM team_members WHERE user_id=? AND team_id=?", (user_id, team_id))
+    return promoted
 
 
 @router.post("/api/organizations", status_code=201)
@@ -87,15 +118,94 @@ def workspace_context(request: Request):
         ).fetchall()
         organizations = db.execute(
             """SELECT DISTINCT o.id,o.name,
+                  (o.owner_id=?) AS is_owner,
                   (o.owner_id=? OR EXISTS (SELECT 1 FROM teams t JOIN team_members tm
                     ON tm.team_id=t.id WHERE t.organization_id=o.id AND tm.user_id=?
                     AND tm.role='team_lead')) AS can_create_team
                FROM organizations o
                WHERE o.owner_id=? OR EXISTS (SELECT 1 FROM teams t JOIN team_members tm
                  ON tm.team_id=t.id WHERE t.organization_id=o.id AND tm.user_id=?)
-               ORDER BY o.name""", (user["id"], user["id"], user["id"], user["id"])
+               ORDER BY o.name""", (user["id"], user["id"], user["id"], user["id"], user["id"])
         ).fetchall()
         return {"teams": [dict(row) for row in teams], "organizations": [dict(row) for row in organizations]}
+
+
+@router.get("/api/organizations/{organization_id}/members")
+def organization_members(organization_id: int, request: Request):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        organization = db.execute(
+            "SELECT owner_id FROM organizations WHERE id=?", (organization_id,)
+        ).fetchone()
+        if organization is None:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        is_member = db.execute(
+            """SELECT 1 FROM teams t JOIN team_members tm ON tm.team_id=t.id
+               WHERE t.organization_id=? AND tm.user_id=? LIMIT 1""",
+            (organization_id, user["id"]),
+        ).fetchone()
+        if organization["owner_id"] != user["id"] and not is_member:
+            raise HTTPException(status_code=403, detail="You are not a member of this organization")
+        members = db.execute(
+            """SELECT DISTINCT u.id,u.name,u.username FROM users u
+               JOIN team_members tm ON tm.user_id=u.id
+               JOIN teams t ON t.id=tm.team_id
+               WHERE t.organization_id=? AND u.id<>?
+               ORDER BY u.name,u.id""",
+            (organization_id, user["id"]),
+        ).fetchall()
+        return [dict(row) for row in members]
+
+
+@router.post("/api/organizations/{organization_id}/leave")
+def leave_organization(
+    organization_id: int, data: LeaveOrganizationInput, request: Request
+):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        organization = db.execute(
+            "SELECT owner_id FROM organizations WHERE id=?", (organization_id,)
+        ).fetchone()
+        if organization is None:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        is_owner = organization["owner_id"] == user["id"]
+        memberships = db.execute(
+            """SELECT tm.team_id FROM team_members tm JOIN teams t ON t.id=tm.team_id
+               WHERE tm.user_id=? AND t.organization_id=? ORDER BY tm.team_id""",
+            (user["id"], organization_id),
+        ).fetchall()
+        if not is_owner and not memberships:
+            raise HTTPException(status_code=404, detail="Organization membership not found")
+        if is_owner:
+            if data.transfer_to_user_id is None:
+                raise HTTPException(status_code=409, detail="Transfer organization ownership before leaving")
+            successor = db.execute(
+                """SELECT 1 FROM users u JOIN team_members tm ON tm.user_id=u.id
+                   JOIN teams t ON t.id=tm.team_id
+                   WHERE u.id=? AND u.email_verified=1 AND t.organization_id=?""",
+                (data.transfer_to_user_id, organization_id),
+            ).fetchone()
+            if data.transfer_to_user_id == user["id"] or not successor:
+                raise HTTPException(status_code=422, detail="Choose another verified member of this organization")
+            db.execute("UPDATE organizations SET owner_id=? WHERE id=?",
+                       (data.transfer_to_user_id, organization_id))
+        promoted = []
+        for membership in memberships:
+            new_lead = _remove_team_membership(db, user["id"], membership["team_id"])
+            if new_lead:
+                promoted.append(new_lead)
+        return {"message": "Left organization", "promoted_team_leads": promoted}
+
+
+@router.post("/api/teams/{team_id}/leave")
+def leave_team(team_id: int, request: Request):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        team = db.execute("SELECT id FROM teams WHERE id=?", (team_id,)).fetchone()
+        if team is None:
+            raise HTTPException(status_code=404, detail="Team not found")
+        promoted = _remove_team_membership(db, user["id"], team_id)
+        return {"message": "Left team", "promoted_team_lead": promoted}
 
 
 @router.post("/api/teams/{team_id}/invitations", status_code=201)

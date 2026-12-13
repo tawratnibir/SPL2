@@ -15,7 +15,7 @@ def _project_payload(db, project_id: int, user_id: int):
     row = db.execute(
         """SELECT p.id, p.name, p.organization_id, o.name AS organization,
                   p.allow_work_item_creation,
-                  -- BEGIN OPTIONAL: returned preference has no settings UI or request-routing behavior yet.
+                  -- BEGIN OPTIONAL: project-level requirement change routing preference.
                   p.change_request_route,
                   -- END OPTIONAL BACKEND BLOCK
                   p.estimator_project,
@@ -132,7 +132,7 @@ def get_project(project_id: int, request: Request):
         require_project_member(db, user["id"], project_id)
         project = _project_payload(db, project_id, user["id"])
         project["members"] = [dict(row) for row in db.execute(
-            """SELECT u.id,u.name,u.email,pm.role FROM project_members pm
+            """SELECT u.id,u.name,u.email,u.username,pm.role FROM project_members pm
                JOIN users u ON u.id=pm.user_id WHERE pm.project_id=? ORDER BY pm.role,u.name""",
             (project_id,),
         ).fetchall()]
@@ -148,12 +148,7 @@ def project_access_options(project_id: int, request: Request):
         teams = db.execute(
             "SELECT id,name FROM teams WHERE organization_id=? ORDER BY name", (org_id,)
         ).fetchall() if org_id is not None else []
-        users = db.execute(
-            """SELECT DISTINCT u.id,u.name,u.email FROM users u
-               JOIN team_members tm ON tm.user_id=u.id JOIN teams t ON t.id=tm.team_id
-               WHERE t.organization_id=? ORDER BY u.name""", (org_id,)
-        ).fetchall() if org_id is not None else []
-        return {"teams": [dict(row) for row in teams], "users": [dict(row) for row in users]}
+        return {"teams": [dict(row) for row in teams]}
 
 
 @router.post("/api/projects/{project_id}/memberships")
@@ -169,20 +164,18 @@ def update_project_memberships(project_id: int, data: ProjectAccessInput, reques
             db.execute("INSERT OR IGNORE INTO project_teams VALUES (?,?)", (project_id, team_id))
         for member_id in dict.fromkeys(data.member_ids):
             valid = db.execute(
-                """SELECT 1 FROM team_members tm JOIN teams t ON t.id=tm.team_id
-                   WHERE tm.user_id=? AND t.organization_id=?""", (member_id, org_id)
+                "SELECT 1 FROM users WHERE id=? AND email_verified=1", (member_id,)
             ).fetchone()
             if not valid:
-                raise HTTPException(status_code=422, detail="People must belong to the project organization")
+                raise HTTPException(status_code=422, detail="Choose an existing verified user")
             db.execute("INSERT INTO project_members VALUES (?,?,'member') ON CONFLICT(project_id,user_id) DO UPDATE SET role='member'",
                        (project_id, member_id))
         for manager_id in dict.fromkeys(data.manager_ids):
             valid = db.execute(
-                """SELECT 1 FROM team_members tm JOIN teams t ON t.id=tm.team_id
-                   WHERE tm.user_id=? AND t.organization_id=?""", (manager_id, org_id)
+                "SELECT 1 FROM users WHERE id=? AND email_verified=1", (manager_id,)
             ).fetchone()
             if manager_id != user["id"] and not valid:
-                raise HTTPException(status_code=422, detail="Project managers must belong to the project organization")
+                raise HTTPException(status_code=422, detail="Choose an existing verified user")
             db.execute("INSERT INTO project_members VALUES (?,?,'project_manager') ON CONFLICT(project_id,user_id) DO UPDATE SET role='project_manager'",
                        (project_id, manager_id))
         return _project_payload(db, project_id, user["id"])
@@ -193,8 +186,11 @@ def update_project_settings(project_id: int, data: ProjectSettingsInput, request
     with connect() as db:
         user = signed_in_user(request, db)
         require_project_manager(db, user["id"], project_id)
-        db.execute("""UPDATE projects SET allow_work_item_creation=?,estimator_project=? WHERE id=?""",
-                   (data.allow_work_item_creation, data.estimator_project, project_id))
+        db.execute("""UPDATE projects
+                      SET allow_work_item_creation=?,change_request_route=?,estimator_project=?
+                      WHERE id=?""",
+                   (data.allow_work_item_creation, data.change_request_route,
+                    data.estimator_project, project_id))
         return _project_payload(db, project_id, user["id"])
 
 

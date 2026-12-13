@@ -12,6 +12,7 @@ import NewProjectPage from './pages/NewProjectPage'
 import NotificationsPage from './pages/NotificationsPage'
 import ProfilePage from './pages/ProfilePage'
 import ProjectPage from './pages/ProjectPage'
+import ProjectSettingsPage from './pages/ProjectSettingsPage'
 // BEGIN SPRINT ANALYTICS (REMOVABLE)
 import SprintPage from './pages/SprintPage'
 // END SPRINT ANALYTICS (REMOVABLE)
@@ -39,6 +40,14 @@ function App() {
   else if (path === '/projects/new') page = <NewProjectPage />
   else if (path === '/notifications') page = <NotificationsPage />
   else if (path === '/profile') page = <ProfilePage />
+  else if (
+    parts[0] === 'projects' &&
+    parts[2] === 'settings' &&
+    parts.length === 3 &&
+    Number.isInteger(Number(parts[1]))
+  ) {
+    page = <ProjectSettingsPage projectId={Number(parts[1])} />
+  }
   // BEGIN SPRINT ANALYTICS (REMOVABLE)
   else if (
     parts[0] === 'projects' &&

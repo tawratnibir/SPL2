@@ -168,6 +168,9 @@ def initialize_database():
                 request_id INTEGER NOT NULL REFERENCES change_requests(id) ON DELETE CASCADE,
                 work_item_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
                 reason TEXT NOT NULL DEFAULT '',
+                resolved_at TEXT,
+                resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                resolution_note TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (request_id, work_item_id)
             );
             CREATE TABLE IF NOT EXISTS notifications (
@@ -237,6 +240,15 @@ def initialize_database():
         db.execute("""UPDATE invitations SET created_at=COALESCE(created_at,CURRENT_TIMESTAMP),
                     expires_at=COALESCE(expires_at,datetime('now','+14 days'))
                     WHERE created_at IS NULL OR expires_at IS NULL""")
+        existing_impact_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(change_request_impacts)").fetchall()
+        }
+        if "resolved_at" not in existing_impact_columns:
+            db.execute("ALTER TABLE change_request_impacts ADD COLUMN resolved_at TEXT")
+        if "resolved_by" not in existing_impact_columns:
+            db.execute("ALTER TABLE change_request_impacts ADD COLUMN resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL")
+        if "resolution_note" not in existing_impact_columns:
+            db.execute("ALTER TABLE change_request_impacts ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''")
         # Additive migration for databases created after the nullable team_id migration.
         existing_work_item_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(work_items)").fetchall()

@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from .database import connect
-from .schemas import WorkItemInput
+from .schemas import WorkItemEditInput, WorkItemInput
 from .schemas import WorkItemStatusInput
 from .security import can_add_work_item, is_project_manager, require_project_member, signed_in_user
 
@@ -58,7 +58,7 @@ def import_items(project_id: int, items: list[WorkItemInput], request: Request):
 
 
 @router.patch("/api/projects/{project_id}/items/{item_id}")
-def update_item(project_id: int, item_id: int, data: WorkItemInput, request: Request):
+def update_item(project_id: int, item_id: int, data: WorkItemEditInput, request: Request):
     with connect() as db:
         user = signed_in_user(request, db)
         require_project_member(db, user["id"], project_id)
@@ -67,10 +67,15 @@ def update_item(project_id: int, item_id: int, data: WorkItemInput, request: Req
             raise HTTPException(status_code=404, detail="Work item not found")
         if not is_project_manager(db, user["id"], project_id) and not can_add_work_item(db, user["id"], project_id):
             raise HTTPException(status_code=403, detail="You cannot edit work items in this project")
-        db.execute("UPDATE work_items SET title=?,description=? WHERE id=?", (data.title, data.description, item_id))
-        add_history(db, item_id, user["id"], "edited", {
+        if existing["title"] == data.title and existing["description"] == data.description:
+            return dict(existing)
+        db.execute("UPDATE work_items SET title=?,description=?,suggested_points=NULL WHERE id=?",
+                   (data.title, data.description, item_id))
+        add_history(db, item_id, user["id"], "requirement_edited", {
+            "reason": data.change_reason,
             "before": {"title": existing["title"], "description": existing["description"]},
             "after": {"title": data.title, "description": data.description},
+            "previous_suggested_points": existing["suggested_points"],
         })
         row = db.execute("SELECT * FROM work_items WHERE id=?", (item_id,)).fetchone()
         return dict(row)

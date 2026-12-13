@@ -1,11 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, type Project, type WorkItem } from '../api'
 
 type HistoryEvent = { id: number; event_type: string; details: string; created_at: string; actor: string | null }
-type Impact = { item_id: number; title: string; description: string; reason: string }
+type Impact = {
+  item_id: number; title: string; description: string; reason: string;
+  resolved_at?: string | null; resolution_note?: string; resolved_by_name?: string | null
+}
 type ChangeRequest = {
-  id: number; work_item_id: number; rationale: string; proposed_description: string; status: string;
-  requester: string; review_note: string; affected_items: { work_item_id: number; title: string; reason: string }[]
+  id: number; work_item_id: number; work_item_title: string; rationale: string; proposed_description: string; status: string;
+  requester: string; review_note: string; affected_items: {
+    work_item_id: number; title: string; reason: string; resolved_at: string | null;
+    resolution_note: string; resolved_by_name: string | null
+  }[]
 }
 
 export default function WorkItemPage({ projectId, itemId }: { projectId: number; itemId: number }) {
@@ -13,27 +19,65 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
   const [item, setItem] = useState<WorkItem | null>(null)
   const [items, setItems] = useState<WorkItem[]>([])
   const [history, setHistory] = useState<HistoryEvent[]>([])
+  const [historyLoaded, setHistoryLoaded] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [requests, setRequests] = useState<ChangeRequest[]>([])
   const [impacts, setImpacts] = useState<Impact[]>([])
   const [selectedImpacts, setSelectedImpacts] = useState<number[]>([])
+  const [analyzedRationale, setAnalyzedRationale] = useState('')
+  const [changeSubmitted, setChangeSubmitted] = useState(false)
+  const [resolvingImpactId, setResolvingImpactId] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
+  const analysisLock = useRef(false)
+  const submitLock = useRef(false)
 
   async function refresh() {
-    const [nextProject, nextItems, nextHistory, allRequests] = await Promise.all([
+    const [nextProject, nextItems, allRequests] = await Promise.all([
       api<Project>(`/api/projects/${projectId}`),
       api<WorkItem[]>(`/api/projects/${projectId}/items`),
-      api<HistoryEvent[]>(`/api/projects/${projectId}/items/${itemId}/history`),
       api<ChangeRequest[]>(`/api/projects/${projectId}/change-requests`),
     ])
     const current = nextItems.find((candidate) => candidate.id === itemId)
     if (!current) throw new Error('Work item not found.')
-    setProject(nextProject); setItems(nextItems); setItem(current); setHistory(nextHistory)
-    setRequests(allRequests.filter((change) => change.work_item_id === itemId))
+    setProject(nextProject)
+    setItems(nextItems)
+    setItem(current)
+    setRequests(allRequests)
   }
 
-  useEffect(() => { refresh().catch((reason: Error) => setError(reason.message)) }, [projectId, itemId])
+  useEffect(() => {
+    setHistory([])
+    setHistoryLoaded(false)
+    refresh().catch((reason: Error) => setError(reason.message))
+  }, [projectId, itemId])
+
+  const affectedBy = useMemo(() => requests.flatMap((change) => {
+    if (change.status === 'declined') return []
+    const impact = change.affected_items.find((candidate) => candidate.work_item_id === itemId)
+    return impact && !impact.resolved_at ? [{ change, impact }] : []
+  }), [requests, itemId])
+  const resolvedImpacts = useMemo(() => requests.flatMap((change) => {
+    const impact = change.affected_items.find((candidate) => candidate.work_item_id === itemId && Boolean(candidate.resolved_at))
+    return impact ? [{ change, impact }] : []
+  }), [requests, itemId])
+  const changesStartedHere = requests.filter((change) => change.work_item_id === itemId)
+  const comparisons = items.filter((other) => other.id !== itemId && (other.accepted_points != null || other.suggested_points != null))
+
+  async function loadHistory() {
+    if (historyLoaded || historyLoading) return
+    setHistoryLoading(true)
+    try {
+      const entries = await api<HistoryEvent[]>(`/api/projects/${projectId}/items/${itemId}/history`)
+      setHistory(entries)
+      setHistoryLoaded(true)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load work item history.')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
 
   async function estimate() {
     setLoading(true); setError(''); setMessage('')
@@ -46,18 +90,60 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
   }
 
   async function saveAccepted(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const value = String(new FormData(event.currentTarget).get('points') ?? '').trim()
+    event.preventDefault()
+    if (loading) return
+    setLoading(true); setError('')
+    const value = String(new FormData(event.currentTarget).get('points') ?? '').trim()
     try {
       await api(`/api/projects/${projectId}/items/${itemId}/accepted-points`, {
         method: 'PATCH', body: JSON.stringify({ points: value === '' ? null : Number(value) }),
       })
-      await refresh(); setMessage('Accepted story points saved.')
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save accepted points.') }
+      await refresh()
+      setMessage('Team-decided story points saved.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save team-decided points.') }
+    finally { setLoading(false) }
+  }
+
+  async function saveDescription(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (loading) return
+    const fields = new FormData(event.currentTarget)
+    const description = String(fields.get('description') ?? '').trim()
+    const changeReason = String(fields.get('change_reason') ?? '').trim()
+    if (!description || !changeReason) { setError('Enter the updated description and explain why it changed.'); return }
+    if (description === item?.description) { setMessage('The description has not changed.'); return }
+    setLoading(true); setError(''); setMessage('')
+    try {
+      await api(`/api/projects/${projectId}/items/${itemId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: item?.title, description, change_reason: changeReason }),
+      })
+      await refresh()
+      setMessage('Description updated. The suggested estimate was cleared; request a new estimate when ready.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update the work item.') }
+    finally { setLoading(false) }
+  }
+
+  async function resolveImpact(event: FormEvent<HTMLFormElement>, requestId: number) {
+    event.preventDefault()
+    if (resolvingImpactId !== null) return
+    const note = String(new FormData(event.currentTarget).get('resolution_note') ?? '').trim()
+    setResolvingImpactId(requestId); setError(''); setMessage('')
+    try {
+      await api(`/api/projects/${projectId}/items/${itemId}/impacts/${requestId}/resolve`, {
+        method: 'POST', body: JSON.stringify({ note }),
+      })
+      await refresh()
+      setMessage('Impact resolved. The warning was removed from this work item.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not resolve the impact.') }
+    finally { setResolvingImpactId(null) }
   }
 
   async function analyzeChange(rationale: string) {
+    if (analysisLock.current) return
     if (!rationale.trim()) { setError('Describe the requirement change before analyzing its impact.'); return }
-    setLoading(true); setError(''); setImpacts([])
+    analysisLock.current = true
+    setLoading(true); setError(''); setMessage(''); setImpacts([]); setAnalyzedRationale(''); setChangeSubmitted(false)
     try {
       const result = await api<{ impacts: Impact[] }>(`/api/projects/${projectId}/change-analysis`, {
         method: 'POST', body: JSON.stringify({
@@ -68,17 +154,26 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
       const candidates = result.impacts.filter((candidate) => candidate.item_id !== itemId)
       setImpacts(candidates)
       setSelectedImpacts(candidates.map((candidate) => candidate.item_id))
-      setMessage(`Groq identified ${candidates.length} other item${candidates.length === 1 ? '' : 's'} to review.`)
+      setAnalyzedRationale(rationale.trim())
+      setMessage(`Found ${candidates.length} possible impact${candidates.length === 1 ? '' : 's'}. Review them before submitting the change.`)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Groq impact analysis failed. You can still select affected items manually.')
-    } finally { setLoading(false) }
+      setError(reason instanceof Error ? reason.message : 'Impact analysis failed. You can still select affected items manually.')
+    } finally {
+      analysisLock.current = false
+      setLoading(false)
+    }
   }
 
   async function submitChange(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const fields = new FormData(event.currentTarget)
+    event.preventDefault()
+    if (submitLock.current) return
+    const fields = new FormData(event.currentTarget)
     const rationale = String(fields.get('rationale') ?? '')
     if (!rationale.trim()) { setError('Describe the requirement change first.'); return }
-    setLoading(true); setError('')
+    if (rationale.trim() !== analyzedRationale) { setError('The reason changed after analysis. Analyze it again before submitting.'); return }
+    if (changeSubmitted) return
+    submitLock.current = true
+    setLoading(true); setError(''); setMessage('')
     try {
       const result = await api<{ status: string }>(`/api/projects/${projectId}/items/${itemId}/change-requests`, {
         method: 'POST',
@@ -91,77 +186,164 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
           })),
         }),
       })
-      setMessage(result.status === 'accepted'
-        ? 'Change applied immediately. Affected suggestions were recalculated where the estimator was available.'
-        : `Request status: ${result.status}.`)
-      setImpacts([]); setSelectedImpacts([])
+      setChangeSubmitted(true)
       await refresh()
+      setMessage(result.status === 'accepted'
+        ? 'Change applied. Selected work items now show an impact warning.'
+        : `Request status: ${result.status.replaceAll('_', ' ')}.`)
+      setImpacts([])
+      setSelectedImpacts([])
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not submit requirement change.') }
-    finally { setLoading(false) }
+    finally {
+      submitLock.current = false
+      setLoading(false)
+    }
   }
 
-  if (!item) return <><p><a href={`/projects/${projectId}`}>Back to project</a></p><p>{error || 'Loading work item…'}</p></>
+  if (!item) return <div className="work-item-view"><p><a href={`/projects/${projectId}`}>Back to project</a></p><p>{error || 'Loading work item…'}</p></div>
 
-  const comparisons = items.filter((other) => other.id !== itemId && (other.accepted_points != null || other.suggested_points != null))
-  return <>
-    <p><a href={`/projects/${projectId}`}>{project?.name || 'Project'}</a></p>
-    <p className="eyebrow">Work item {item.id}</p>
-    <h1>{item.title}</h1>
-    <p className="item-description">{item.description}</p>
-    {error && <p role="alert" className="notice error-notice">{error}</p>}
-    {message && <p role="status" className="notice">{message}</p>}
-
-    <section className="panel"><h2>Story points</h2>
-      <div className="points-row"><p>Suggested: <strong>{item.suggested_points == null ? 'Not estimated' : item.suggested_points.toFixed(2)}</strong></p>
-        <form className="inline-form" onSubmit={saveAccepted}><label>Team accepted points<input name="points" type="number" min="0" max="100" step="0.5" defaultValue={item.accepted_points ?? ''} key={item.accepted_points ?? 'unset'} /></label><button type="submit">Save</button></form>
-        <button disabled={loading} onClick={estimate}>Suggest story points</button>
-      </div>
-      <h3>Compare with previous work</h3>
-      {comparisons.length === 0 ? <p>No previous estimates are available to compare.</p> : <ul className="comparison-list">{comparisons.map((other) =>
-        <li key={other.id}><a href={`/projects/${projectId}/items/${other.id}`}><strong>{other.title}</strong></a>
-          <span>Suggested {other.suggested_points == null ? '—' : other.suggested_points.toFixed(2)} · Accepted {other.accepted_points == null ? '—' : other.accepted_points.toFixed(2)}</span>
-        </li>
-      )}</ul>}
-    </section>
-
-    <section className="panel"><h2>Requirement change</h2>
-      <p>Analyze which other project items may be affected. Submitting applies the proposed change immediately.</p>
-      <form className="workspace-form" onSubmit={submitChange}>
-        <label>Reason for the change<textarea name="rationale" required maxLength={3000} /></label>
-        <label>Proposed requirement description<textarea name="proposed_description" required maxLength={5000} defaultValue={item.description} /></label>
-        <button className="secondary" type="button" disabled={loading} onClick={(event) => {
-          const form = event.currentTarget.form
-          const rationale = String(new FormData(form ?? undefined).get('rationale') ?? '')
-          void analyzeChange(rationale)
-        }}>{loading ? 'Analyzing…' : 'Analyze affected work items with Groq'}</button>
-        <fieldset><legend>Items to flag and recalculate</legend>
-          {items.filter((candidate) => candidate.id !== itemId).map((candidate) => {
-            const suggestion = impacts.find((impact) => impact.item_id === candidate.id)
-            return <label className="impact-check" key={candidate.id}><span className="check-row">
-              <input type="checkbox" checked={selectedImpacts.includes(candidate.id)} onChange={(event) => setSelectedImpacts((current) =>
-                event.target.checked ? [...current, candidate.id] : current.filter((id) => id !== candidate.id)
-              )} />{candidate.title}</span>{suggestion && <span>{suggestion.reason}</span>}</label>
+  return <div className="work-item-view">
+    <div className="repo-breadcrumb"><a href="/">Projects</a><span>/</span><a href={`/projects/${projectId}`}>{project?.name || 'Project'}</a><span>/</span><span>Work item #{item.id}</span></div>
+    <div className="work-item-layout">
+      <aside className="work-item-rail" aria-label="Project work items">
+        <div className="work-item-rail-heading"><h2>Work items</h2><span>{items.length}</span></div>
+        <nav className="work-item-nav">
+          {items.map((candidate) => {
+            const hasImpact = requests.some((change) => change.status !== 'declined' && change.affected_items.some((impact) => impact.work_item_id === candidate.id && !impact.resolved_at))
+            return <a className={candidate.id === itemId ? 'current' : ''} key={candidate.id} href={`/projects/${projectId}/items/${candidate.id}`}>
+              <span className="work-item-nav-title"><small>#{candidate.id}</small>{candidate.title}</span>
+              {hasImpact && <span className="impact-marker" aria-label={`Work item ${candidate.id} may be affected by a requirement change`} title="May be affected by a requirement change">!</span>}
+            </a>
           })}
-          {items.length <= 1 && <p>No other work items to select.</p>}
-        </fieldset>
-        <button type="submit" disabled={loading}>Submit and apply change</button>
-      </form>
-    </section>
+        </nav>
+        <a className="rail-back-link" href={`/projects/${projectId}`}>View all work items</a>
+      </aside>
 
-    <section className="panel"><h2>Requirement change history</h2>
-      {requests.length === 0 ? <p>No change requests for this item.</p> : <div className="request-list">{requests.map((change) =>
-        <article className="request-card" key={change.id}><div className="item-title-row"><h3>{change.status.replaceAll('_', ' ')}</h3><span className="status-label">{change.requester}</span></div>
-          <p><strong>Reason:</strong> {change.rationale}</p><p><strong>Applied description:</strong> {change.proposed_description}</p>
-          {change.affected_items.length > 0 && <p><strong>Other affected items:</strong> {change.affected_items.map((affected) => affected.title).join(', ')}</p>}
-        </article>
-      )}</div>}
-    </section>
-    <section className="panel"><h2>Work item history</h2>
-      {history.length === 0 ? <p>No history yet.</p> : <ol className="history-list">{history.map((entry) =>
-        <li key={entry.id}><strong>{entry.event_type.replaceAll('_', ' ')}</strong><span>{entry.actor || 'Former user'} · {new Date(entry.created_at + 'Z').toLocaleString()}</span><pre>{formatDetails(entry.details)}</pre></li>
-      )}</ol>}
-    </section>
-  </>
+      <div className="work-item-content">
+        <header className="work-item-heading">
+          <div className="work-item-heading-copy"><p className="eyebrow">Work item #{item.id}</p><h1>{item.title}</h1></div>
+          <a className="button-link secondary-link" href={`/projects/${projectId}/changes/new?item=${itemId}`}>Analyze change</a>
+        </header>
+        {error && <p role="alert" className="notice error-notice">{error}</p>}
+        {message && <p role="status" className="notice">{message}</p>}
+
+        {affectedBy.length > 0 && <section className="impact-callout" aria-label="Potential requirement change impacts">
+          <div className="impact-callout-icon" aria-hidden="true">!</div>
+          <div className="impact-callout-body">
+            <h2>Potentially affected by a requirement change</h2>
+            {affectedBy.map(({ change, impact }) => <article key={change.id}>
+              <p><a href={`/projects/${projectId}/items/${change.work_item_id}`}>Work item #{change.work_item_id}: {change.work_item_title}</a>
+                <span className="status-label">{change.status.replaceAll('_', ' ')}</span></p>
+              <p><strong>Change:</strong> {change.rationale}</p>
+              <p><strong>Why this item:</strong> {impact.reason || 'The change may affect this requirement.'}</p>
+              <details className="resolve-impact-disclosure">
+                <summary>Resolve impact</summary>
+                <form className="resolve-impact-form" onSubmit={(event) => void resolveImpact(event, change.id)}>
+                  <label>Resolution note (optional)<textarea name="resolution_note" rows={2} maxLength={1000} placeholder="What confirms this item is no longer affected?" /></label>
+                  <button type="submit" disabled={resolvingImpactId !== null}>{resolvingImpactId === change.id ? 'Resolving…' : 'Mark resolved'}</button>
+                </form>
+              </details>
+            </article>)}
+          </div>
+        </section>}
+
+        <section className="work-item-description-block">
+          <div className="section-heading"><h2>Description</h2><span>Work item #{item.id}</span></div>
+          <p className="item-description">{item.description}</p>
+        </section>
+
+        <details className="work-item-action quiet-disclosure">
+          <summary>Edit description</summary>
+          <p>Explain the reason for the update. The previous and new text will be saved in history.</p>
+          <form className="workspace-form" key={`${item.id}-${item.title}-${item.description}`} onSubmit={saveDescription}>
+            <label>Updated description<textarea name="description" rows={6} maxLength={5000} defaultValue={item.description} required /></label>
+            <label>Why did this description change?<textarea name="change_reason" rows={3} maxLength={2000} required /></label>
+            <button type="submit" disabled={loading}>{loading ? 'Saving…' : 'Save description'}</button>
+          </form>
+        </details>
+
+        <section className="work-item-points">
+          <h2>Story points</h2>
+          <div className="points-summary">
+            <div><span>Suggested</span><strong>{item.suggested_points == null ? 'Not estimated' : item.suggested_points.toFixed(1)}</strong></div>
+            <div className="team-decided-point"><span>Team decided</span><strong>{item.accepted_points == null ? 'Not decided' : item.accepted_points.toFixed(1)}</strong></div>
+            <button disabled={loading} onClick={estimate}>{loading ? 'Working…' : 'Suggest points'}</button>
+          </div>
+          <details className="quiet-disclosure">
+            <summary>{item.accepted_points == null ? 'Set team-decided points' : 'Update team-decided points'}</summary>
+            <form className="accepted-points-form" onSubmit={saveAccepted}>
+              <label htmlFor="accepted-points">Selected point</label>
+              <div><input id="accepted-points" name="points" type="number" min="0" max="100" step="0.5" defaultValue={item.accepted_points ?? ''} key={item.accepted_points ?? 'unset'} />
+                <button type="submit" disabled={loading}>Save</button></div>
+            </form>
+          </details>
+          <details className="quiet-disclosure">
+            <summary>Compare with previous work <span>{comparisons.length}</span></summary>
+            {comparisons.length === 0 ? <p>No other estimates to compare yet.</p> : <ul className="comparison-list">{comparisons.map((other) =>
+              <li key={other.id}><a href={`/projects/${projectId}/items/${other.id}`}>#{other.id} {other.title}</a>
+                <span>Suggested {other.suggested_points == null ? '—' : other.suggested_points.toFixed(1)} · Team decided {other.accepted_points == null ? 'Not decided' : other.accepted_points.toFixed(1)}</span>
+              </li>
+            )}</ul>}
+          </details>
+        </section>
+
+        <details className="work-item-action quiet-disclosure">
+          <summary>Request a requirement change</summary>
+          <p>Analyze possible impact, review the suggested items, then submit the change.</p>
+          <form className="workspace-form" onSubmit={submitChange}>
+            <label>Reason for the change<textarea name="rationale" required maxLength={3000} onChange={() => setChangeSubmitted(false)} /></label>
+            <label>Proposed description<textarea name="proposed_description" required maxLength={5000} defaultValue={item.description} /></label>
+            <button type="button" className="secondary" disabled={loading} onClick={(event) => {
+              const form = event.currentTarget.form
+              const rationale = String(new FormData(form ?? undefined).get('rationale') ?? '')
+              void analyzeChange(rationale)
+            }}>{loading ? 'Analyzing…' : 'Analyze affected work items'}</button>
+            {impacts.length > 0 && <fieldset className="impact-selection"><legend>Confirm possible impacts</legend>
+              {impacts.map((impact) => <label key={impact.item_id} className="impact-choice">
+                <span><input type="checkbox" checked={selectedImpacts.includes(impact.item_id)} onChange={(event) => setSelectedImpacts((current) => event.target.checked
+                  ? [...current, impact.item_id]
+                  : current.filter((id) => id !== impact.item_id))} />
+                  <a href={`/projects/${projectId}/items/${impact.item_id}`}>#{impact.item_id} {impact.title}</a></span>
+                <small>{impact.reason}</small>
+              </label>)}
+            </fieldset>}
+            {items.length <= 1 && <p>This project has no other work items to check.</p>}
+            <button type="submit" disabled={loading || changeSubmitted}>{loading ? 'Submitting…' : changeSubmitted ? 'Change submitted' : 'Submit requirement change'}</button>
+          </form>
+        </details>
+
+        {changesStartedHere.length > 0 && <details className="quiet-disclosure">
+          <summary>Changes started from this item <span>{changesStartedHere.length}</span></summary>
+          <div className="request-list">{changesStartedHere.map((change) => <article className="request-card" key={change.id}>
+            <div className="item-title-row"><h3>{change.status.replaceAll('_', ' ')}</h3><span>{change.requester}</span></div>
+            <p>{change.rationale}</p>
+            {change.affected_items.length > 0 && <p><strong>May affect:</strong> {change.affected_items.map((impact) => <a key={impact.work_item_id} href={`/projects/${projectId}/items/${impact.work_item_id}`}> #{impact.work_item_id} {impact.title}</a>)}</p>}
+          </article>)}</div>
+        </details>}
+
+        {resolvedImpacts.length > 0 && <details className="quiet-disclosure resolved-impact-list">
+          <summary>Resolved impacts <span>{resolvedImpacts.length}</span></summary>
+          {resolvedImpacts.map(({ change, impact }) => <article key={change.id}>
+            <p><a href={`/projects/${projectId}/items/${change.work_item_id}`}>Work item #{change.work_item_id}: {change.work_item_title}</a>
+              <span className="resolved-label">Resolved{impact.resolved_by_name ? ` by ${impact.resolved_by_name}` : ''}</span></p>
+            <p><strong>Change:</strong> {change.rationale}</p>
+            {impact.resolution_note && <p><strong>Resolution note:</strong> {impact.resolution_note}</p>}
+            {impact.resolved_at && <time>{new Date(`${impact.resolved_at.replace(' ', 'T')}Z`).toLocaleString()}</time>}
+          </article>)}
+        </details>}
+
+        <details className="quiet-disclosure history-disclosure" onToggle={(event) => { if (event.currentTarget.open) void loadHistory() }}>
+          <summary>Work item history <span>{historyLoaded ? history.length : 'View'}</span></summary>
+          {historyLoading ? <p>Loading history…</p> : historyLoaded && history.length === 0 ? <p>No history recorded.</p> : historyLoaded &&
+            <ol className="history-list">{history.map((entry) => <li key={entry.id}>
+              <strong>{entry.event_type.replaceAll('_', ' ')}</strong>
+              <span>{entry.actor || 'Former user'} · {new Date(entry.created_at + 'Z').toLocaleString()}</span>
+              <pre>{formatDetails(entry.details)}</pre>
+            </li>)}</ol>}
+        </details>
+      </div>
+    </div>
+  </div>
 }
 
 function formatDetails(value: string) {
