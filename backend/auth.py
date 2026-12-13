@@ -12,6 +12,7 @@ from google.oauth2 import id_token as google_id_token
 
 from .app.config import APP_BASE_URL, GOOGLE_CLIENT_ID
 from .database import connect
+from .profile_photos import photo_url
 from .email_service import send_email
 from .schemas import (
     AccountInput,
@@ -37,6 +38,12 @@ VERIFICATION_MINUTES = 20
 VERIFICATION_RESEND_SECONDS = 60
 
 
+@router.get("/api/config")
+def public_auth_config(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"google_client_id": GOOGLE_CLIENT_ID or None}
+
+
 def _public_user(user):
     return {
         "id": user["id"],
@@ -44,6 +51,7 @@ def _public_user(user):
         "email": user["email"],
         "username": user["username"],
         "email_verified": bool(user["email_verified"]),
+        "photo_url": photo_url(user["id"], user["photo_version"]) if 'photo_version' in user.keys() else None,
     }
 
 
@@ -107,7 +115,7 @@ def login(data: LoginInput, response: Response):
     email = clean_email(data.email)
     with connect() as db:
         user = db.execute(
-            "SELECT id,name,email,username,password_hash,email_verified FROM users WHERE email=?",
+            "SELECT id,name,email,username,password_hash,email_verified,photo_version FROM users WHERE email=?",
             (email,),
         ).fetchone()
         if user is None or not user["password_hash"] or not password_matches(data.password, user["password_hash"]):

@@ -83,6 +83,7 @@ class WorkItemEditInput(WorkItemInput):
 class ImpactResolutionInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     note: str = Field(default="", max_length=1000)
+    requires_reestimation: bool = False
 
 
 class ProjectCreateInput(BaseModel):
@@ -119,7 +120,9 @@ class ChangeRequestReviewInput(BaseModel):
 
 class SprintInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    team_id: int
+    team_id: int | None = None
+    team_ids: list[int] = Field(default_factory=list, max_length=50)
+    scrum_master_id: int | None = None
     name: str = Field(min_length=1, max_length=100)
     goal: str = Field(default="", max_length=1000)
     start_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -132,4 +135,21 @@ class SprintItemsInput(BaseModel):
 
 
 class WorkItemStatusInput(BaseModel):
-    status: str = Field(pattern="^(backlog|in_progress|done)$")
+    model_config = ConfigDict(str_strip_whitespace=True)
+    status: str = Field(pattern="^(backlog|ready|in_progress|in_review|done)$")
+    reason: str = Field(default="", max_length=2000)
+    blocked_reason: str | None = Field(default=None, max_length=2000)
+
+
+class AcceptedPointsInput(BaseModel):
+    points: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+
+
+class WorkItemAssignmentsInput(BaseModel):
+    team_ids: list[int] = Field(default_factory=list, max_length=50)
+    developer_ids: list[int] = Field(default_factory=list, max_length=200)
+    reporting_team_id: int | None = None
+
+
+class SprintCloseInput(BaseModel):
+    move_to_sprint_id: int | None = None

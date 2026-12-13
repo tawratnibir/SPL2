@@ -10,6 +10,7 @@ from . import auth, change_analysis, projects, teams
 from . import change_requests, notifications, work_items
 from . import analytics, sprints
 from . import estimation
+from . import profile_photos
 from .database import initialize_database
 
 app = FastAPI(title="TaskCraft")
@@ -24,6 +25,7 @@ async def add_process_time_header(request: Request, call_next):
     return response
 
 app.include_router(auth.router)
+app.include_router(profile_photos.router)
 app.include_router(teams.router)
 app.include_router(projects.router)
 app.include_router(work_items.router)

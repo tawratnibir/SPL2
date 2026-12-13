@@ -32,7 +32,7 @@ def authenticated_user(request: Request, db):
     if token is None:
         raise HTTPException(status_code=401, detail="Please log in")
     user = db.execute(
-        "SELECT id, name, email, username, password_hash, email_verified FROM users WHERE id = "
+        "SELECT id, name, email, username, password_hash, email_verified, photo_version FROM users WHERE id = "
         "(SELECT user_id FROM sessions WHERE token = ?)",
         (token,),
     ).fetchone()

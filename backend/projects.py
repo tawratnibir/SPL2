@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from .database import connect
+from .planning import item_payload, project_people, project_teams
 from .schemas import ProjectAccessInput, ProjectCreateInput, ProjectSettingsInput
 from .security import (
     require_project_manager,
@@ -210,11 +211,41 @@ def list_items(project_id: int, request: Request):
         user = signed_in_user(request, db)
         require_project_member(db, user["id"], project_id)
         items = db.execute(
-            """SELECT id,project_id,title,description,suggested_points,accepted_points,
-                      status
+            """SELECT *
                FROM work_items WHERE project_id=? ORDER BY id""", (project_id,)
         ).fetchall()
-        return [dict(item) for item in items]
+        return [item_payload(db, item, user["id"]) for item in items]
+
+
+@router.get("/api/projects/{project_id}/people")
+def list_project_people(project_id: int, request: Request):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        require_project_member(db, user["id"], project_id)
+        return {"people": project_people(db, project_id), "teams": project_teams(db, project_id), "current_user_id": user["id"]}
+
+
+@router.get("/api/projects/{project_id}/people/{person_id}")
+def developer_profile(project_id: int, person_id: int, request: Request):
+    with connect() as db:
+        user = signed_in_user(request, db)
+        require_project_member(db, user["id"], project_id)
+        person = next((p for p in project_people(db, project_id) if p['id'] == person_id), None)
+        if person is None:
+            raise HTTPException(404, 'Developer not found in this project')
+        person['teams'] = [dict(row) for row in db.execute('''SELECT t.id,t.name,tm.role,o.name AS organization
+            FROM team_members tm JOIN teams t ON t.id=tm.team_id JOIN organizations o ON o.id=t.organization_id
+            WHERE tm.user_id=? ORDER BY o.name,t.name''', (person_id,))]
+        person['roles'] = []
+        manager = db.execute("SELECT 1 FROM project_members WHERE project_id=? AND user_id=? AND role='project_manager'", (project_id, person_id)).fetchone()
+        if manager:
+            person['roles'].append({'role': 'Project manager', 'context': db.execute('SELECT name FROM projects WHERE id=?', (project_id,)).fetchone()['name']})
+        for row in db.execute("SELECT name FROM sprints WHERE project_id=? AND scrum_master_id=? AND lifecycle_status IN ('planned','active')", (project_id, person_id)):
+            person['roles'].append({'role': 'Scrum master', 'context': row['name']})
+        for team in person['teams']:
+            if team['role'] == 'team_lead':
+                person['roles'].append({'role': 'Team lead', 'context': team['name']})
+        return person
 
 
 @router.post("/api/teams/{team_id}/projects", status_code=201)

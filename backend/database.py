@@ -6,12 +6,14 @@ DATABASE = Path(__file__).with_name("taskcraft.sqlite3")
 
 
 @contextmanager
-def connect():
+def connect(*, write=False):
     connection = sqlite3.connect(DATABASE)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
         with connection:
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
             yield connection
     finally:
         connection.close()
@@ -224,6 +226,12 @@ def initialize_database():
         if "email_verified" not in existing_user_columns:
             # Existing local accounts predate verification and remain trusted.
             db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+        if "photo_version" not in existing_user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN photo_version TEXT")
+        db.execute('''CREATE TABLE IF NOT EXISTS user_photos (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            image BLOB NOT NULL
+        )''')
         db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique
                     ON users(username COLLATE NOCASE) WHERE username IS NOT NULL AND username <> ''""")
         db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
@@ -274,3 +282,5 @@ def initialize_database():
                     ) WHERE organization_id IS NULL AND team_id IS NOT NULL""")
         # Existing project creators cannot be inferred. Preserve team access and
         # allow existing team leads to manage those projects until reassigned.
+        from .planning_migrations import migrate_planning
+        migrate_planning(db)

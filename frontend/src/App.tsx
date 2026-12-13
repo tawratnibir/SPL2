@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import ProjectLayout from './components/ProjectLayout'
+import DeveloperProfilePage from './pages/DeveloperProfilePage'
 import AuthPage from './pages/AuthPage'
 import CompleteProfilePage from './pages/CompleteProfilePage'
 // BEGIN SPRINT ANALYTICS (REMOVABLE)
@@ -70,6 +71,7 @@ function App() {
   else if (path === '/projects/new') page = <NewProjectPage />
   else if (path === '/notifications') page = <NotificationsPage />
   else if (path === '/profile') page = <ProfilePage />
+  else if (parts[0] === 'projects' && parts[2] === 'people' && parts.length === 4 && /^\d+$/.test(parts[1]) && /^\d+$/.test(parts[3])) page = <DeveloperProfilePage key={`${parts[1]}-${parts[3]}`} projectId={Number(parts[1])} personId={Number(parts[3])} />
   else if (
     parts[0] === 'projects' &&
     parts[2] === 'settings' &&

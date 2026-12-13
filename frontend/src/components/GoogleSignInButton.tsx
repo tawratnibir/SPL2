@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { api } from '../api'
 
 type CredentialResponse = { credential: string }
 type GoogleIdentity = {
@@ -16,7 +17,20 @@ declare global {
 
 export default function GoogleSignInButton({ onCredential }: { onCredential: (credential: string) => void }) {
   const container = useRef<HTMLDivElement>(null)
-  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ''
+  const [clientId, setClientId] = useState<string | null>()
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api<{ google_client_id: string | null }>('/api/config', { signal: controller.signal })
+      .then((config) => {
+        if (!controller.signal.aborted) setClientId(config.google_client_id?.trim() || null)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Google sign-in configuration could not load. Check that the backend is running and refresh the page.')
+      })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     if (!clientId || !container.current) return
@@ -33,6 +47,7 @@ export default function GoogleSignInButton({ onCredential }: { onCredential: (cr
         shape: 'rectangular', width: 320,
       })
     }
+    const failed = () => { if (active) setError('Google sign-in could not load. Refresh the page to try again.') }
 
     const existing = document.querySelector<HTMLScriptElement>('script[data-google-identity]')
     const script = existing ?? document.createElement('script')
@@ -43,15 +58,19 @@ export default function GoogleSignInButton({ onCredential }: { onCredential: (cr
       script.dataset.googleIdentity = 'true'
     }
     script.addEventListener('load', render)
+    script.addEventListener('error', failed)
     if (window.google) render()
     else if (!existing) document.head.appendChild(script)
 
     return () => {
       active = false
       script.removeEventListener('load', render)
+      script.removeEventListener('error', failed)
     }
   }, [clientId, onCredential])
 
-  if (!clientId) return <p className="auth-helper">Google sign-in needs a VITE_GOOGLE_CLIENT_ID configuration.</p>
+  if (error) return <p className="auth-helper" role="alert">{error}</p>
+  if (clientId === undefined) return <p className="auth-helper" role="status">Loading Google sign-in…</p>
+  if (!clientId) return <p className="auth-helper">Google sign-in is not configured. Set GOOGLE_CLIENT_ID in backend/.env and restart the backend.</p>
   return <div className="google-button-wrap" ref={container} aria-label="Continue with Google" />
 }

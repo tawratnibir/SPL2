@@ -1,156 +1,75 @@
-// BEGIN SPRINT ANALYTICS (REMOVABLE)
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, type Project, type WorkItem } from '../api'
-
-type SprintItem = WorkItem & {
-  committed_points: number
-  completed_points: number | null
-  added_at: string
-  removed_at: string | null
-  completed_at: string | null
-}
-type Sprint = {
-  id: number
-  name: string
-  team_id: number
-  team_name: string
-  goal: string
-  start_date: string
-  end_date: string
-  target_points: number
-  planned_points: number | null
-  status: 'planned' | 'active' | 'completed'
-  items: SprintItem[]
-}
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, progressStates, type Sprint, type SprintItem, type WorkItem } from '../api'
+import Modal from '../components/Modal'
+import SprintEditor from '../components/SprintEditor'
 
 export default function SprintPage({ projectId, sprintId }: { projectId: number; sprintId: number }) {
-  const [project, setProject] = useState<Project | null>(null)
   const [sprint, setSprint] = useState<Sprint | null>(null)
-  const [workItems, setWorkItems] = useState<WorkItem[]>([])
+  const [items, setItems] = useState<WorkItem[]>([])
+  const [sprints, setSprints] = useState<Sprint[]>([])
   const [selected, setSelected] = useState<number[]>([])
+  const [editing, setEditing] = useState(false)
+  const [closing, setClosing] = useState<'complete' | 'cancel' | null>(null)
+  const [progressItem, setProgressItem] = useState<SprintItem | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-
   async function refresh() {
-    const [nextProject, nextSprint, nextItems] = await Promise.all([
-      api<Project>(`/api/projects/${projectId}`),
+    const [next, allItems, allSprints] = await Promise.all([
       api<Sprint>(`/api/projects/${projectId}/sprints/${sprintId}`),
-      api<WorkItem[]>(`/api/projects/${projectId}/items`),
+      api<WorkItem[]>(`/api/projects/${projectId}/items`), api<Sprint[]>(`/api/projects/${projectId}/sprints`),
     ])
-    setProject(nextProject)
-    setSprint(nextSprint)
-    setWorkItems(nextItems)
-    setSelected([])
+    setSprint(next); setItems(allItems); setSprints(allSprints); setSelected([])
   }
-
-  useEffect(() => { refresh().catch((reason: Error) => setError(reason.message)) }, [projectId, sprintId])
-
-  const activeItemIds = useMemo(() => new Set(
-    sprint?.items.filter((item) => item.removed_at === null).map((item) => item.id) ?? [],
-  ), [sprint])
-  const availableItems = workItems.filter((item) =>
-    item.accepted_points !== null && item.status !== 'done' && !activeItemIds.has(item.id),
-  )
-  const liveItems = sprint?.items.filter((item) => item.removed_at === null) ?? []
-  const completedPoints = sprint?.items.reduce((total, item) => total + (item.completed_points ?? 0), 0) ?? 0
-  const committedAtStart = sprint?.planned_points ?? liveItems.reduce((total, item) => total + item.committed_points, 0)
-  const currentCommitted = liveItems.reduce((total, item) => total + item.committed_points, 0)
-  const remaining = liveItems.reduce((total, item) => total + (item.completed_points == null ? item.committed_points : 0), 0)
-  const targetProgress = sprint?.target_points ? Math.round(completedPoints / sprint.target_points * 100) : null
-
+  useEffect(() => { setSprint(null); refresh().catch((reason: Error) => setError(reason.message)) }, [projectId, sprintId])
+  async function mutate(path: string, method: string, body?: unknown) {
+    if (busy) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await api(`/api/projects/${projectId}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      await refresh(); setClosing(null); setProgressItem(null)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update the sprint.'); throw reason }
+    finally { setBusy(false) }
+  }
   async function addItems(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError(''); setMessage('')
-    try {
-      await api(`/api/projects/${projectId}/sprints/${sprintId}/items`, {
-        method: 'POST', body: JSON.stringify({ work_item_ids: selected }),
-      })
-      setMessage(`${selected.length} work item${selected.length === 1 ? '' : 's'} added to the sprint.`)
-      await refresh()
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not plan these items.') }
+    try { await mutate(`/sprints/${sprintId}/items`, 'POST', { work_item_ids: selected }); setMessage('Work items added to the sprint.') } catch { /* Error shown above. */ }
   }
-
-  async function changeStatus(item: SprintItem, status: WorkItem['status']) {
-    setError(''); setMessage('')
-    try {
-      await api(`/api/projects/${projectId}/items/${item.id}/status`, {
-        method: 'PATCH', body: JSON.stringify({ status }),
-      })
-      await refresh()
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update work item status.') }
+  async function closeSprint(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const destination = new FormData(event.currentTarget).get('destination')
+    try { await mutate(`/sprints/${sprintId}/${closing}`, 'POST', { move_to_sprint_id: destination ? Number(destination) : null }); setMessage('Sprint closed. Unfinished work was moved to the selected destination.') } catch { /* Error shown in dialog. */ }
   }
-
-  async function updateSprint(action: 'start' | 'complete') {
-    setError(''); setMessage('')
-    try {
-      await api(`/api/projects/${projectId}/sprints/${sprintId}/${action}`, { method: 'POST' })
-      setMessage(action === 'start' ? 'Sprint started.' : 'Sprint completed.')
-      await refresh()
-    } catch (reason) { setError(reason instanceof Error ? reason.message : `Could not ${action} the sprint.`) }
+  async function saveProgress(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    try { await mutate(`/items/${progressItem?.id}/status`, 'PATCH', { status: fields.get('status'), reason: fields.get('reason'), blocked_reason: fields.get('blocked_reason') }) } catch { /* Error shown in dialog. */ }
   }
-
-  async function removeItem(item: SprintItem) {
-    setError(''); setMessage('')
-    try {
-      await api(`/api/projects/${projectId}/sprints/${sprintId}/items/${item.id}`, { method: 'DELETE' })
-      setMessage(`Removed “${item.title}” from the sprint.`)
-      await refresh()
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove the work item.') }
-  }
-
-  if (!sprint) return <><p><a href={`/projects/${projectId}/analytics`}>Back to analytics</a></p><p>{error || 'Loading sprint…'}</p></>
-
-  return <>
-    <p><a href={`/projects/${projectId}/analytics`}>Project analytics</a> · <a href={`/projects/${projectId}`}>{project?.name ?? 'Project'}</a></p>
-    <p className="eyebrow">{sprint.team_name} · {sprint.start_date} to {sprint.end_date}</p>
-    <div className="sprint-page-heading"><div><h1>{sprint.name}</h1>{sprint.goal && <p>{sprint.goal}</p>}</div><span className="status-label">{sprint.status}</span></div>
-    {error && <p role="alert" className="notice error-notice">{error}</p>}
-    {message && <p role="status" className="notice">{message}</p>}
-
-    <section className="panel"><h2>Sprint progress</h2>
-      <div className="sprint-metrics">
-        <span>Target <strong>{sprint.target_points.toFixed(1)} points</strong></span>
-        <span>{sprint.status === 'planned' ? 'Planned' : 'Committed at start'} <strong>{committedAtStart.toFixed(1)} points</strong></span>
-        {sprint.status !== 'planned' && <span>Current scope <strong>{currentCommitted.toFixed(1)} points</strong></span>}
-        <span>Completed <strong>{completedPoints.toFixed(1)} points</strong></span>
-        {sprint.status === 'active' && <span>Remaining <strong>{remaining.toFixed(1)} points</strong></span>}
-        {targetProgress !== null && <span>Target progress <strong>{targetProgress}%</strong></span>}
-        <span>Work items <strong>{liveItems.length}</strong></span>
-      </div>
-      {Boolean(project?.is_manager) && <div className="button-row sprint-controls">
-        {sprint.status === 'planned' && <button onClick={() => void updateSprint('start')}>Start sprint</button>}
-        {sprint.status === 'active' && <button onClick={() => void updateSprint('complete')}>Complete sprint</button>}
-      </div>}
+  if (!sprint) return <div className="page-loading" role="status">{error || 'Loading sprint…'}</div>
+  const closed = sprint.status === 'completed' || sprint.status === 'cancelled'
+  const live = sprint.items.filter((item) => !item.removed_at)
+  const available = items.filter((item) => item.status !== 'done' && !live.some((i) => i.id === item.id) && (!item.sprint || item.sprint.id === sprintId) && (sprint.status !== 'active' || item.estimate_confirmed))
+  const completed = live.filter((item) => item.completed_points != null)
+  const delivered = completed.reduce((sum, item) => sum + (item.completed_points ?? 0), 0)
+  const current = live.reduce((sum, item) => sum + (sprint.status === 'planned' ? item.estimate_confirmed ? item.accepted_points ?? 0 : 0 : item.committed_points), 0)
+  const destinations = sprints.filter((s) => s.id !== sprintId && s.status === 'planned' && s.can_manage)
+  return <div className="sprint-detail-page">
+    <p className="repo-breadcrumb"><a href={`/projects/${projectId}/analytics`}>Analytics</a><span>/</span><span>{sprint.name}</span></p>
+    <div className="work-list-toolbar"><div><h2>{sprint.name}</h2><p>{sprint.team_name} · {sprint.start_date} – {sprint.end_date}</p></div><div className="planning-actions"><span className="status-label">{sprint.status === 'planned' ? 'Planning' : sprint.status}</span>{sprint.can_manage && sprint.status === 'planned' && <button onClick={() => setEditing(true)}>Edit sprint plan</button>}</div></div>
+    {error && !closing && !progressItem && <p className="notice error-notice" role="alert">{error}</p>}{message && <p className="notice" role="status">{message}</p>}
+    <section className="panel sprint-goal-panel"><h3>Sprint goal</h3><p>{sprint.goal || 'No written goal yet.'}</p><p className="form-help">Scrum master: {sprint.scrum_master ? <a href={`/projects/${projectId}/people/${sprint.scrum_master.id}`}>{sprint.scrum_master.name}</a> : 'Not assigned'}</p></section>
+    <div className="analytics-headlines"><article><p>Work items</p><strong>{live.length}</strong><span>{completed.length} finished</span></article><article><p>{sprint.status === 'planned' ? 'Confirmed plan' : 'Committed at start'}</p><strong>{(sprint.planned_points ?? current).toFixed(1)}</strong><span>Team-decided story points</span></article><article><p>Completed points</p><strong>{delivered.toFixed(1)}</strong><span>{closed ? 'Saved sprint delivery' : 'Delivered so far'}</span></article><article><p>Target</p><strong>{sprint.target_points.toFixed(1)}</strong><span>{sprint.target_points ? `${Math.round(delivered / sprint.target_points * 100)}% delivered` : 'No target set'}</span></article></div>
+    {sprint.status === 'active' && <p className="form-help">Current scope: {current.toFixed(1)} points · {sprint.scope_events.length} scope changes since start.</p>}
+    {closed && <p className="form-help">Historical sprint snapshot. Reopening work items does not alter this sprint’s delivery.</p>}
+    {sprint.status === 'planned' && <section className="panel sprint-readiness"><h3>Before the sprint starts</h3>{sprint.start_blockers.length ? <ul>{sprint.start_blockers.map((blocker, i) => <li key={i}>{blocker.item_id ? <><a href={`/projects/${projectId}/items/${blocker.item_id}`}>#{blocker.item_id} {blocker.title}</a><span>{blocker.reason}</span></> : <span>{blocker.title}</span>}</li>)}</ul> : <p>Every work item has a confirmed estimate and reporting team. This sprint is ready.</p>}</section>}
+    {sprint.can_manage && !closed && <div className="planning-actions sprint-lifecycle-actions">{sprint.status === 'planned' ? <button disabled={busy || sprint.start_blockers.length > 0} onClick={() => void mutate(`/sprints/${sprintId}/start`, 'POST').catch(() => {})}>Start sprint</button> : <button disabled={busy} onClick={() => { setError(''); setClosing('complete') }}>Complete sprint</button>}<button className="secondary" onClick={() => { setError(''); setClosing('cancel') }}>Cancel sprint</button></div>}
+    {sprint.can_manage && !closed && <details className="panel sprint-planning-disclosure"><summary>Add work items to the sprint</summary><p className="form-help">Planning can include unconfirmed items. All estimates must be confirmed before starting.</p>{available.length ? <form onSubmit={addItems}><fieldset className="sprint-select-list"><legend>Available work items</legend>{available.map((item) => <label className="sprint-item-option" key={item.id}><input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} /><span><strong>#{item.id} {item.title}</strong><small>{item.estimate_confirmed ? `${item.accepted_points} confirmed points` : 'Needs estimate confirmation'}</small></span></label>)}</fieldset><button disabled={busy || !selected.length}>Add selected work items</button></form> : <p>No available work items.</p>}</details>}
+    <section className="panel"><div className="section-heading"><h2>Sprint work items</h2><span>{live.length}</span></div>{!live.length ? <p>No work items selected yet.</p> : <ul className="sprint-work-list">{live.map((item) => <li key={item.id}><div><a href={`/projects/${projectId}/items/${item.id}`}><strong>#{item.id} {item.title}</strong></a><p><span className="status-label">{item.status.replaceAll('_', ' ')}</span>{item.blocked_reason && !closed && <span className="blocked-badge">Blocked</span>}<span>{closed || sprint.status === 'active' ? `${item.committed_points} committed points` : item.estimate_confirmed ? `${item.accepted_points} confirmed points` : 'Awaiting estimate confirmation'}</span></p>{closed && item.current_status !== item.status && <small>Current work-item state: {item.current_status?.replaceAll('_', ' ')}</small>}</div><div className="planning-actions">{!closed && item.can_update_progress && <button className="secondary" onClick={() => { setError(''); setProgressItem(item) }}>{item.status === 'done' ? 'Reopen' : 'Update progress'}</button>}{!closed && sprint.can_manage && item.completed_points == null && <button className="secondary" disabled={busy} onClick={() => void mutate(`/sprints/${sprintId}/items/${item.id}`, 'DELETE').catch(() => {})}>Remove</button>}</div></li>)}</ul>}
+      {sprint.items.some((i) => i.removed_at) && <details><summary>Removed work items</summary><ul className="analytics-action-list">{sprint.items.filter((i) => i.removed_at).map((item) => <li key={item.id}><a href={`/projects/${projectId}/items/${item.id}`}>{item.title}</a><span>{item.committed_points} points</span></li>)}</ul></details>}
     </section>
-
-    {Boolean(project?.is_manager) && sprint.status !== 'completed' && <section className="panel"><h2>Plan work items</h2>
-      <p>Only items with team-decided story points can be planned.</p>
-      {availableItems.length === 0 ? <p>No eligible work items are available.</p> : <form className="sprint-planner" onSubmit={addItems}>
-        <fieldset className="sprint-select-list"><legend>Choose work items</legend>
-          {availableItems.map((item) => <label className="sprint-item-option" key={item.id}>
-            <input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setSelected((current) => event.target.checked
-              ? [...current, item.id] : current.filter((id) => id !== item.id))} />
-            <span><strong>{item.title}</strong><small>{item.accepted_points?.toFixed(1)} team-decided points</small></span>
-          </label>)}
-        </fieldset>
-        <button type="submit" disabled={selected.length === 0}>Add selected items</button>
-      </form>}
-    </section>}
-
-    <section className="panel"><h2>Work items</h2>
-      {sprint.items.length === 0 ? <p>No work items planned yet.</p> : <div className="sprint-item-list">
-        {sprint.items.map((item) => <article className={`sprint-item-card${item.removed_at ? ' removed' : ''}`} key={item.id}>
-          <div className="sprint-item-main"><div><p className="eyebrow">{item.removed_at ? 'Removed from sprint' : 'Committed'} · {item.committed_points.toFixed(1)} points</p>
-            <h3><a href={`/projects/${projectId}/items/${item.id}`}>{item.title}</a></h3><p>{item.description}</p></div>
-            {!item.removed_at && <label className="status-select">Status<select disabled={sprint.status === 'completed'} value={item.status} onChange={(event) => void changeStatus(item, event.target.value as WorkItem['status'])}>
-              <option value="backlog">Backlog</option><option value="in_progress">In progress</option><option value="done">Done</option>
-            </select></label>}
-          </div>
-          {item.completed_points !== null && <p>Completed at {item.completed_points.toFixed(1)} team-decided points</p>}
-          {Boolean(project?.is_manager) && sprint.status !== 'completed' && !item.removed_at && <button className="secondary" onClick={() => void removeItem(item)}>Remove from sprint</button>}
-        </article>)}
-      </div>}
-    </section>
-  </>
+    {sprint.scope_events.length > 0 && <details className="panel"><summary>Scope changes after sprint start ({sprint.scope_events.length})</summary><ul className="analytics-action-list">{sprint.scope_events.map((event) => <li key={event.id}><div><a href={`/projects/${projectId}/items/${event.work_item_id}`}>{event.title}</a><p>{event.event_type.replaceAll('_', ' ')} · {event.before_points} → {event.after_points} points</p></div><span>{event.actor}</span></li>)}</ul></details>}
+    {editing && <SprintEditor projectId={projectId} sprint={sprint} onClose={() => setEditing(false)} onSaved={async () => { await refresh(); setEditing(false) }} />}
+    {closing && <Modal title={closing === 'complete' ? 'Complete sprint' : 'Cancel sprint'} onClose={() => setClosing(null)}>{error && <p role="alert" className="notice error-notice">{error}</p>}<p>Delivery will be saved. Choose where unfinished work should go.</p><form className="workspace-form" onSubmit={closeSprint}><label>Unfinished work<select name="destination"><option value="">Return to project backlog</option>{destinations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><button disabled={busy}>{busy ? 'Closing…' : closing === 'complete' ? 'Complete sprint' : 'Cancel sprint'}</button></form></Modal>}
+    {progressItem && <Modal title={progressItem.status === 'done' ? 'Reopen work item' : 'Update progress'} onClose={() => setProgressItem(null)}>{error && <p role="alert" className="notice error-notice">{error}</p>}<form className="workspace-form" onSubmit={saveProgress}><label>Progress<select name="status" defaultValue={progressItem.status === 'done' ? 'in_progress' : progressItem.status}>{progressStates.filter((s) => progressItem.status !== 'done' || s.value !== 'done').map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></label><label>{progressItem.status === 'done' ? 'Why are you reopening this item?' : 'Update note (optional)'}<textarea name="reason" required={progressItem.status === 'done'} maxLength={2000} /></label><label>Blocked reason (empty if unblocked)<textarea name="blocked_reason" defaultValue={progressItem.blocked_reason} maxLength={2000} /></label><button disabled={busy}>Save progress</button></form></Modal>}
+  </div>
 }
-// END SPRINT ANALYTICS (REMOVABLE)

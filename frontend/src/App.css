@@ -21,7 +21,7 @@
 }
 
 .eyebrow {
-  font-family: var(--mono);
+  font-family: var(--font-ui);
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -111,7 +111,8 @@
 }
 
 .score {
-  font-family: var(--mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: 2.5rem;
   font-weight: 600;
   line-height: 1.1;
@@ -119,7 +120,7 @@
 }
 
 .meta-pill {
-  font-family: var(--mono);
+  font-family: var(--font-ui);
   font-size: 0.75rem;
   color: var(--muted);
   background: var(--subtle);
@@ -147,7 +148,7 @@
 }
 
 .basis-item strong {
-  font-family: var(--mono);
+  font-family: var(--font-ui);
   font-size: 0.88rem;
   font-weight: 500;
   word-break: break-word;

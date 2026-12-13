@@ -68,7 +68,7 @@ def list_change_requests(project_id: int, request: Request):
 def resolve_change_impact(
     project_id: int, item_id: int, request_id: int, data: ImpactResolutionInput, request: Request
 ):
-    with connect() as db:
+    with connect(write=True) as db:
         user = signed_in_user(request, db)
         require_project_member(db, user["id"], project_id)
         impact = db.execute(
@@ -89,16 +89,19 @@ def resolve_change_impact(
                WHERE request_id=? AND work_item_id=? AND resolved_at IS NULL""",
             (user["id"], data.note.strip(), request_id, item_id),
         )
+        if data.requires_reestimation:
+            db.execute("UPDATE work_items SET estimate_confirmed=0,confirmed_at=NULL,confirmed_by=NULL WHERE id=?", (item_id,))
         add_history(db, item_id, user["id"], "change_impact_resolved", {
             "change_request_id": request_id,
             "note": data.note.strip(),
+            "requires_reestimation": data.requires_reestimation,
         })
         return {"resolved": True, "already_resolved": False}
 
 
 @router.post("/api/projects/{project_id}/items/{item_id}/change-requests", status_code=201)
 def create_change_request(project_id: int, item_id: int, data: ChangeRequestInput, request: Request):
-    with connect() as db:
+    with connect(write=True) as db:
         user = signed_in_user(request, db)
         require_project_member(db, user["id"], project_id)
         item = db.execute("SELECT id,title FROM work_items WHERE id=? AND project_id=?", (item_id, project_id)).fetchone()
@@ -141,7 +144,7 @@ def create_change_request(project_id: int, item_id: int, data: ChangeRequestInpu
 
 @router.post("/api/projects/{project_id}/change-requests/{request_id}/review")
 def review_change_request(project_id: int, request_id: int, data: ChangeRequestReviewInput, request: Request):
-    with connect() as db:
+    with connect(write=True) as db:
         user = signed_in_user(request, db)
         require_project_member(db, user["id"], project_id)
         change = db.execute(
@@ -178,7 +181,7 @@ def review_change_request(project_id: int, request_id: int, data: ChangeRequestR
         if status == "accepted":
             calibration = db.execute("SELECT estimator_project FROM projects WHERE id=?", (project_id,)).fetchone()["estimator_project"]
             old = db.execute("SELECT title,description FROM work_items WHERE id=?", (item_id,)).fetchone()
-            db.execute("UPDATE work_items SET description=? WHERE id=?", (change["proposed_description"], item_id))
+            db.execute("UPDATE work_items SET description=?,estimate_confirmed=0,confirmed_at=NULL,confirmed_by=NULL,suggested_points=NULL WHERE id=?", (change["proposed_description"], item_id))
             add_history(db, item_id, user["id"], "change_request_accepted", {
                 "request_id": request_id,
                 "before": old["description"],

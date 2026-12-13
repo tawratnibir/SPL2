@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Modal from '../components/Modal'
 import Icon from '../components/Icon'
+import WorkItemPlanning from '../components/WorkItemPlanning'
+import WorkItemHistory, { type HistoryEvent } from '../components/WorkItemHistory'
 import { api, type Project, type WorkItem } from '../api'
 
-type HistoryEvent = { id: number; event_type: string; details: string; created_at: string; actor: string | null }
 type Impact = {
   item_id: number; title: string; description: string; reason: string;
   resolved_at?: string | null; resolution_note?: string; resolved_by_name?: string | null
@@ -49,11 +50,16 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
     setItems(nextItems)
     setItem(current)
     setRequests(allRequests)
+    if (tab === 'history') {
+      setHistory(await api<HistoryEvent[]>(`/api/projects/${projectId}/items/${itemId}/history`))
+      setHistoryLoaded(true)
+    } else setHistoryLoaded(false)
   }
 
   useEffect(() => {
     setHistory([])
     setHistoryLoaded(false)
+    setTab('overview')
     refresh().catch((reason: Error) => setError(reason.message))
   }, [projectId, itemId])
 
@@ -103,7 +109,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
         method: 'PATCH', body: JSON.stringify({ points: value === '' ? null : Number(value) }),
       })
       await refresh()
-      setMessage('Team-decided story points saved.')
+      setMessage(value === '' ? 'Team estimate cleared.' : 'Team estimate confirmed.')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save team-decided points.') }
     finally { setLoading(false) }
   }
@@ -132,11 +138,12 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
   async function resolveImpact(event: FormEvent<HTMLFormElement>, requestId: number) {
     event.preventDefault()
     if (resolvingImpactId !== null) return
-    const note = String(new FormData(event.currentTarget).get('resolution_note') ?? '').trim()
+    const fields = new FormData(event.currentTarget)
+    const note = String(fields.get('resolution_note') ?? '').trim()
     setResolvingImpactId(requestId); setError(''); setMessage('')
     try {
       await api(`/api/projects/${projectId}/items/${itemId}/impacts/${requestId}/resolve`, {
-        method: 'POST', body: JSON.stringify({ note }),
+        method: 'POST', body: JSON.stringify({ note, requires_reestimation: fields.get('requires_reestimation') === 'on' }),
       })
       await refresh()
       setMessage('Impact resolved. The warning was removed from this work item.')
@@ -247,7 +254,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
                 <summary>Resolve impact</summary>
                 <form className="resolve-impact-form" onSubmit={(event) => void resolveImpact(event, change.id)}>
                   <label>Resolution note (optional)<textarea name="resolution_note" rows={2} maxLength={1000} placeholder="What confirms this item is no longer affected?" /></label>
-                  <button type="submit" disabled={resolvingImpactId !== null}>{resolvingImpactId === change.id ? 'Resolving…' : 'Mark resolved'}</button>
+                  <label className="check-row"><input type="checkbox" name="requires_reestimation" />This item is affected and its team estimate needs reconfirmation</label><button type="submit" disabled={resolvingImpactId !== null}>{resolvingImpactId === change.id ? 'Resolving…' : 'Mark resolved'}</button>
                 </form>
               </details>
             </article>)}
@@ -256,6 +263,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
         </section>}
 
         <div hidden={tab !== 'overview'} className="work-item-overview">
+        <WorkItemPlanning projectId={projectId} item={item} onUpdated={refresh} />
         <section className="work-item-description-block">
           <div className="section-heading"><h2>Description</h2><span>Work item #{item.id}</span></div>
           <p className="item-description">{item.description}</p>
@@ -270,7 +278,7 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
             <button disabled={loading} onClick={estimate}>{loading ? 'Working…' : 'Suggest points'}</button>
           </div>
           <details className="quiet-disclosure">
-            <summary>{item.accepted_points == null ? 'Set team-decided points' : 'Update team-decided points'}</summary>
+            <summary>{item.accepted_points == null ? 'Confirm team-decided points' : 'Update or reconfirm team points'}</summary>
             <form className="accepted-points-form" onSubmit={saveAccepted}>
               <label htmlFor="accepted-points">Selected point</label>
               <div><input id="accepted-points" name="points" type="number" min="0" max="100" step="0.5" defaultValue={item.accepted_points ?? ''} key={item.accepted_points ?? 'unset'} />
@@ -346,21 +354,10 @@ export default function WorkItemPage({ projectId, itemId }: { projectId: number;
 
         </div>
         <div hidden={tab !== 'history'} className="work-item-history">
-        <details open className="quiet-disclosure history-disclosure" onToggle={(event) => { if (event.currentTarget.open) void loadHistory() }}>
-          <summary>Work item history <span>{historyLoaded ? history.length : 'View'}</span></summary>
-          {historyLoading ? <p>Loading history…</p> : historyLoaded && history.length === 0 ? <p>No history recorded.</p> : historyLoaded &&
-            <ol className="history-list">{history.map((entry) => <li key={entry.id}>
-              <strong>{entry.event_type.replaceAll('_', ' ')}</strong>
-              <span>{entry.actor || 'Former user'} · {new Date(entry.created_at + 'Z').toLocaleString()}</span>
-              <pre>{formatDetails(entry.details)}</pre>
-            </li>)}</ol>}
-        </details>
+        <div className="history-toolbar"><div><h2>Work item history</h2><p>Progress, people, estimates, and requirement changes.</p></div><span>{historyLoaded ? `${history.length} events` : ''}</span></div>
+        <WorkItemHistory entries={history} projectId={projectId} loading={historyLoading || !historyLoaded} />
         </div>
       </div>
     </div>
   </div>
-}
-
-function formatDetails(value: string) {
-  try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
 }

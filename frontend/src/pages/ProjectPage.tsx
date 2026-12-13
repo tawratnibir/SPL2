@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Modal from '../components/Modal'
+import Avatar from '../components/Avatar'
 import { api, type Project, type WorkItem } from '../api'
 
 type ChangeRequest = {
@@ -183,7 +184,7 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
             </Modal>}
           </div>}
         </div>
-        <div className="work-list-filters"><label className="work-search"><span className="sr-only">Search work items</span><input type="search" placeholder="Search work items by title or number…" value={query} onChange={(event) => setQuery(event.target.value)} /></label><label><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="backlog">Backlog</option><option value="in_progress">In progress</option><option value="done">Done</option></select></label></div>
+        <div className="work-list-filters"><label className="work-search"><span className="sr-only">Search work items</span><input type="search" placeholder="Search work items by title or number…" value={query} onChange={(event) => setQuery(event.target.value)} /></label><label><span className="sr-only">Filter by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="backlog">Backlog</option><option value="ready">Ready</option><option value="in_progress">In progress</option><option value="in_review">In review</option><option value="done">Done</option></select></label></div>
         {items.length === 0 ? <div className="empty-state"><h3>No work items yet</h3><p>Add a work item or import stories from a PDF.</p></div> :
           <div className="issue-list"><div className="issue-list-columns" aria-hidden="true"><span>Work item</span><span>Status</span><span>Suggested</span><span>Team decided</span><span /></div>{visibleItems.length === 0 && <p className="list-empty">No work items match these filters.</p>}{visibleItems.map((item) => {
             const relatedChanges = requests.flatMap((change) => change.status === 'declined' ? [] :
@@ -192,6 +193,9 @@ export default function ProjectPage({ projectId }: { projectId: number }) {
               <div className="issue-row-copy">
                 <a className="issue-title" href={`/projects/${projectId}/items/${item.id}`}>{item.title}</a>
                 <span className="issue-number">#{item.id}</span>
+                {(item.teams.length > 0 || item.developers.length > 0) && <div className="issue-assignments"><span>{item.teams.map((t) => t.name).join(', ')}</span>{item.developers.map((p) => <a key={p.id} href={`/projects/${projectId}/people/${p.id}`}><Avatar name={p.name} photoUrl={p.photo_url} className="inline-avatar" />{p.name}</a>)}</div>}
+                {!item.estimate_confirmed && <span className="estimate-state pending">{item.accepted_points == null ? 'Awaiting team estimate' : 'Estimate needs reconfirmation'}</span>}
+                {item.blocked_reason && <span className="blocked-badge">Blocked</span>}
                 {relatedChanges.length > 0 && <span className="impact-inline">Potentially affected by {relatedChanges.length} requirement change{relatedChanges.length === 1 ? '' : 's'}</span>}
               </div>
               <span className={`item-status status-${item.status}`}>{item.status.replaceAll('_', ' ')}</span>

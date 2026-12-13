@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Modal from '../components/Modal'
 import Icon from '../components/Icon'
+import Avatar from '../components/Avatar'
+import ProfilePhotoEditor from '../components/ProfilePhotoEditor'
 import { api, type Team, type User } from '../api'
 
 type Organization = { id: number; name: string; is_owner: boolean; can_create_team: boolean }
@@ -12,6 +14,7 @@ type LeaveOrganizationResult = { promoted_team_leads: { name: string; username: 
 export default function ProfilePage() {
   const [tab, setTab] = useState<'account' | 'teams' | 'organizations'>('account')
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [photoOpen, setPhotoOpen] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [context, setContext] = useState<Context>({ teams: [], organizations: [] })
   const [organizationMembers, setOrganizationMembers] = useState<Record<number, OrganizationMember[]>>({})
@@ -127,7 +130,7 @@ export default function ProfilePage() {
 
   return <div className="profile-page">
     <aside className="profile-identity">
-      <div className="profile-avatar" role="img" aria-label={user ? `${user.name}'s initials` : 'Profile'}>{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase() || '…'}</div>
+      <button className="profile-photo-trigger" disabled={!user} onClick={() => setPhotoOpen(true)} aria-label="Change your profile picture"><Avatar name={user?.name || 'Profile'} photoUrl={user?.photo_url} className="profile-avatar" /><span className="profile-photo-edit-label">Edit picture</span></button>
       <h1>{user?.name || 'Your profile'}</h1><p className="profile-handle">{user?.username ? `@${user.username}` : 'Loading account…'}</p>
       <a className="button-link secondary-link profile-project-link" href="/">View your projects</a>
       <div className="profile-membership-counts"><span><Icon name="teams" /><strong>{context.teams.length}</strong> teams</span><span><Icon name="organizations" /><strong>{context.organizations.length}</strong> organizations</span></div>
@@ -149,6 +152,8 @@ export default function ProfilePage() {
       </section>
 
       <section hidden={tab !== 'account'} className="panel profile-panel account-security-row"><div><h2>Password</h2><p>{user?.has_password ? 'Update the password you use to sign in.' : 'Add a password for email sign-in.'}</p></div><button className="secondary" onClick={() => { setError(''); setPasswordOpen(true) }}>{user?.has_password ? 'Change password' : 'Add password'}</button></section>
+      <section hidden={tab !== 'account'} className="panel profile-panel account-security-row"><div><h2>Profile picture</h2><p>Shown on your profile and beside your name in work items.</p></div><button disabled={!user} onClick={() => setPhotoOpen(true)}>{user?.photo_url ? 'Change picture' : 'Add picture'}</button></section>
+      {photoOpen && user && <ProfilePhotoEditor user={user} onClose={() => setPhotoOpen(false)} onSaved={(updated) => { setUser(updated); setMessage('Profile picture updated.') }} />}
       {passwordOpen && <Modal title={user?.has_password ? 'Change password' : 'Add password'} onClose={() => setPasswordOpen(false)}>
         {error && <p role="alert" className="notice error-notice">{error}</p>}
         {user ? <form className="workspace-form profile-password-form" onSubmit={changePassword}>
